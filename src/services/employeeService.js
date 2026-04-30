@@ -7,7 +7,7 @@ const STORAGE_KEY = 'deltek_employees_db';
 
 // Default seed data
 const DEFAULT_EMPLOYEES = [
-  { id: '000000002', name: 'Sreehari' }
+  { id: '000000002', name: 'Sreehari', company: 'Axle Info' }
 ];
 
 export function getEmployees() {
@@ -24,7 +24,7 @@ export function getEmployees() {
   }
 }
 
-export function saveEmployee(id, name) {
+export function saveEmployee(id, name, company) {
   if (!id || !name) return;
   
   const employees = getEmployees();
@@ -32,11 +32,12 @@ export function saveEmployee(id, name) {
   // Check if it exists
   const existingIndex = employees.findIndex(e => e.id === id);
   if (existingIndex >= 0) {
-    // Update name if changed
+    // Update name and company if changed
     employees[existingIndex].name = name;
+    if (company) employees[existingIndex].company = company;
   } else {
     // Add new employee
-    employees.push({ id, name });
+    employees.push({ id, name, company });
   }
 
   try {

@@ -1,13 +1,13 @@
 {
   "sessions": {
     "205b1d6f-df35-4fb0-83ee-b9e0cde2a991": {
-      "user_message_count": 53,
-      "agent_message_count": 205,
+      "user_message_count": 89,
+      "agent_message_count": 398,
       "start_timestamp": "2026-04-15T16:26:46+05:30",
       "end_timestamp": "2026-04-15T16:26:46+05:30",
-      "markdown_size_bytes": 4985534,
+      "markdown_size_bytes": 5215450,
       "provider": "cursoride",
-      "last_updated": "2026-04-22T06:48:01Z"
+      "last_updated": "2026-04-30T04:05:10Z"
     },
     "4c9de25d-0555-41e5-8a6c-c8225d35f53c": {
       "user_message_count": 1,
@@ -16,7 +16,7 @@
       "end_timestamp": "2026-04-15T17:03:50+05:30",
       "markdown_size_bytes": 218993,
       "provider": "cursoride",
-      "last_updated": "2026-04-22T06:48:01Z"
+      "last_updated": "2026-04-28T06:05:22Z"
     },
     "5700c8ae-479d-4211-883b-485380fe422d": {
       "user_message_count": 1,
@@ -25,7 +25,7 @@
       "end_timestamp": "2026-04-15T17:03:49+05:30",
       "markdown_size_bytes": 400616,
       "provider": "cursoride",
-      "last_updated": "2026-04-22T06:48:01Z"
+      "last_updated": "2026-04-28T06:05:22Z"
     },
     "6f5be233-2df5-41b8-9555-4e07de411d9a": {
       "user_message_count": 1,
@@ -34,7 +34,7 @@
       "end_timestamp": "2026-04-15T17:03:49+05:30",
       "markdown_size_bytes": 238382,
       "provider": "cursoride",
-      "last_updated": "2026-04-22T06:48:01Z"
+      "last_updated": "2026-04-28T06:05:22Z"
     },
     "d76ca27e-a37e-4d8b-a0be-075dff3d9a91": {
       "user_message_count": 1,
@@ -43,7 +43,7 @@
       "end_timestamp": "1970-01-01T05:30:00+05:30",
       "markdown_size_bytes": 716,
       "provider": "copilotide",
-      "last_updated": "2026-04-22T06:47:59Z"
+      "last_updated": "2026-04-30T04:02:41Z"
     }
   }
 }

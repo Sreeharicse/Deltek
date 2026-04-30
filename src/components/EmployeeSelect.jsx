@@ -1,6 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { searchEmployees, getRecentSearches, getEmployees } from '../services/employeeService';
 
+function abbreviate(text) {
+  if (!text) return '';
+  if (text.toLowerCase().includes('axle info')) return 'AI';
+  return text.split(/[\s-]+/).map(w => w[0]).join('').toUpperCase();
+}
+
 export default function EmployeeSelect({ value, onChange, onSelectName }) {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState(value || '');
@@ -124,7 +130,20 @@ export default function EmployeeSelect({ value, onChange, onSelectName }) {
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column' }}>
                     <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>{emp.name}</span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{emp.id}</span>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>ID: {emp.id}</span>
+                      {emp.company && (
+                        <span style={{ 
+                          fontSize: '9px', 
+                          background: 'rgba(255,255,255,0.1)', 
+                          padding: '1px 4px', 
+                          borderRadius: '3px',
+                          color: 'var(--text-muted)' 
+                        }}>
+                          {abbreviate(emp.company)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -153,7 +172,20 @@ export default function EmployeeSelect({ value, onChange, onSelectName }) {
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column' }}>
                     <span style={{ fontSize: 13, color: 'var(--text-primary)' }}>{emp.name}</span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{emp.id}</span>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>ID: {emp.id}</span>
+                      {emp.company && (
+                        <span style={{ 
+                          fontSize: '9px', 
+                          background: 'rgba(255,255,255,0.1)', 
+                          padding: '1px 4px', 
+                          borderRadius: '3px',
+                          color: 'var(--text-muted)' 
+                        }}>
+                          {abbreviate(emp.company)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))

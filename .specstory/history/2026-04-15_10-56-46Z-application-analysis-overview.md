@@ -5224,3 +5224,4641 @@ Quick validation in Postman Console:
 - it should look like `Bearer eyJ...` with no line breaks.
 
 If you share the exact Postman error text after this, I can tell you which variable is still malformed in one pass.
+
+---
+
+_**User**_
+
+{{base_host}}/AxleInfo/api/DataEntry/tsMaster/{{batchId}}
+
+what will be the branch id
+
+---
+
+_**Agent (default)**_
+
+Here `{{batchId}}` means **timesheet batch ID** (not git branch ID).
+
+You get it from `tsLanding` response:
+
+- Call:
+  - `GET {{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100&Employee={{employee_id}}`
+- In each returned object, pick one of these fields:
+  - `Batch` (most common)
+  - `BatchID`
+  - `TsBatch`
+
+Use that value in:
+- `{{base_host}}/AxleInfo/api/DataEntry/tsMaster/{{batchId}}`
+
+Example:
+- if tsLanding returns `Batch: "TSNonBatch00001"`
+- then call:
+  - `.../tsMaster/TSNonBatch00001`
+
+---
+
+_**User**_
+
+see this y this error
+
+---
+
+_**Agent (default)**_
+
+The error is because this request is configured incorrectly for `tsLanding`.
+
+In your screenshot, you are calling:
+
+- `GET .../tsLanding?...`
+
+but in **Body** you are sending token fields (`Client_Id`, `client_secret`, `Username`, `Password`, etc).  
+Those fields should only be sent to `/token`, not to `tsLanding`.
+
+## Correct setup for `tsLanding`
+
+- Method: `GET`
+- URL:
+  - `{{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100&Employee={{employee_id}}`
+- Authorization/Header:
+  - `Authorization: Bearer {{oauth_token}}`
+  - `Accept: application/json`
+- Body:
+  - **none** (empty)
+
+## Why 500 happened
+Deltek endpoint got an unexpected request shape/context; it returns generic `500 "An error has occurred."`
+
+## What to do
+1. Remove all body fields from `tsLanding` request.
+2. Keep token request separate (`POST /token` with x-www-form-urlencoded body).
+3. Use only Bearer token for `tsLanding`, `tsMaster`, `tsDetail`.
+
+---
+
+_**User**_
+
+this is what i got
+
+---
+
+_**Agent (default)**_
+
+This result is actually good:
+
+- `200 OK`
+- response body `[]`
+
+That means:
+- auth/token is working,
+- endpoint is correct,
+- but **no timesheet batches matched** for your current scope/filter.
+
+You currently have `Employee={{employee_id}}` in URL. Most likely:
+- `employee_id` is empty/wrong in environment, or
+- that employee has no visible batches for your access/period.
+
+### Next checks
+1. Confirm `employee_id` has a real value (e.g. `1729`) in active environment.
+2. Try once without employee filter:
+   - `.../tsLanding?pageSize=100`
+3. If still `[]`, it’s data visibility/permission/period scope in Deltek, not Postman config.
+
+So this is no longer a request-format error. It’s an empty dataset response.
+
+---
+
+_**User**_
+
+https://www.postman.com/deltekeng/deltek-s-public-workspace/documentation/303h758/deltek-vantagepoint-7-2-api 
+
+wescrape this url and find me the endpoint for fetch user time sheet accourding to the date i have all the cred just give the end point 
+
+---
+
+_**Agent (default)**_
+
+Use this endpoint pattern to fetch user timesheets by date (Deltek Vantagepoint 7.2):
+
+- `GET {{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100&Employee={{employee_id}}&FromDate={{from_date}}&ToDate={{to_date}}`
+
+If your tenant expects `filterHash` syntax, use:
+
+- `GET {{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100&filterHash[0][name]=Employee&filterHash[0][value]={{employee_id}}&filterHash[0][opp]==&filterHash[1][name]=TransDate&filterHash[1][value]={{from_date}}&filterHash[1][opp]=>=&filterHash[2][name]=TransDate&filterHash[2][value]={{to_date}}&filterHash[2][opp]=<=`
+
+Then for each returned `Batch`/`BatchID`:
+
+- `GET {{base_host}}/AxleInfo/api/DataEntry/tsMaster/{{batchId}}`
+- `GET {{base_host}}/AxleInfo/api/DataEntry/tsDetail/{{batchId}}`
+
+Header for all:
+- `Authorization: Bearer {{access_token}}`
+
+Reference: [Deltek Vantagepoint 7.2 API (Postman)](https://www.postman.com/deltekeng/deltek-s-public-workspace/documentation/303h758/deltek-vantagepoint-7-2-api)
+
+---
+
+_**User**_
+
+this return empty but all the cred are correct give a solutions 
+
+---
+
+_**Agent (default)**_
+
+You’re authenticated correctly; `200 + []` means **no rows matched**, not bad credentials.
+
+### Why it’s empty even with correct creds
+- `Employee` value may not match API’s expected employee code format.
+- `FromDate/ToDate` params may be ignored or wrong field names for this endpoint on your tenant.
+- Your user can’t see any batches for that employee/period (permission scope).
+- The employee has no `tsLanding` batches in that date range (or posted elsewhere).
+
+### Practical solution path (works fastest)
+
+1. **First remove all filters**
+- Call:  
+  `GET {{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100`
+- If this is empty too, it’s visibility/permission scope.
+
+2. **Test employee filter alone**
+- Call:  
+  `...tsLanding?pageSize=100&Employee=1729`  
+  (replace with exact employee code from Deltek)
+
+3. **Use filterHash instead of FromDate/ToDate query params**
+Some tenants require this format:
+- `...tsLanding?pageSize=100&filterHash[0][name]=Employee&filterHash[0][value]=1729&filterHash[0][opp]==`
+
+Then add date filters only after employee works.
+
+4. **Validate employee id format**
+Try both:
+- `1729`
+- `000001729` (if your org pads IDs)
+
+5. **Cross-check in Deltek UI**
+Open that employee’s timesheet in same period.  
+If UI has entries but API still returns empty -> role lacks API visibility for DataEntry batches.
+
+6. **Try current/open period only**
+Your tenant already showed prior-period restrictions; older ranges may return empty/forbidden.
+
+---
+
+If you want, I can give you a ready-to-paste Postman URL set (3 variants) so you can run them one by one and identify exactly which filter step causes empty results.
+
+_**Agent (default)**_
+
+You’re hitting `tsLanding` with a **token-test script attached to the wrong request**. In the screenshot, `tsLanding` has this script:
+
+```js
+const json = pm.response.json();
+if (json.access_token) {
+  pm.environment.set("access_token", json.access_token);
+}
+```
+
+That script should be only on the **/token** request, not on `tsLanding`.
+
+Also, `500 "An error has occurred."` from `tsLanding` is still Deltek-side (permission/scope/business rule), not a Postman syntax issue.
+
+### Fix now
+- Move that script to token request only.
+- Keep `tsLanding` clean:
+  - `GET {{base_host}}/AxleInfo/api/DataEntry/tsLanding?pageSize=100`
+  - Header: `Authorization: Bearer {{access_token}}`
+  - No body
+  - No token-save script
+
+### Then isolate cause
+1. Call token request, confirm `access_token` populated.
+2. Call `tsLanding` without employee/date filters.
+3. If still 500, it’s Deltek authorization/data scope.
+4. Ask admin for API permission on Transaction Entry/Timesheet DataEntry (and period visibility).
+
+If you want, I can give you a clean 4-request Postman structure (exactly where scripts should and shouldn’t be) to avoid this confusion permanently.
+
+---
+
+_**User**_
+
+
+
+
+---
+
+_**Agent (default)**_
+
+This screenshot shows a different issue now:
+
+You are calling a **UI/session endpoint** under `/AxleInfo/app/...` with a **Bearer token** from the REST `/token` flow.  
+That endpoint expects web app session auth (cookies), so it returns **401 Unauthorized** HTML page.
+
+### Why it fails
+- URL used: `.../AxleInfo/app/personsi/GetTimesheetByEmployee...`
+- This is not the REST API path.
+- Bearer token works for `/AxleInfo/api/...` endpoints, not `/app/...` web endpoints.
+
+### What to use instead
+Use REST endpoints only:
+
+1. `POST /AxleInfo/api/token` -> get `access_token`
+2. `GET /AxleInfo/api/DataEntry/tsLanding?...`
+3. `GET /AxleInfo/api/DataEntry/tsMaster/{batchId}`
+4. `GET /AxleInfo/api/DataEntry/tsDetail/{batchId}`
+
+### Quick rule
+- `.../api/...` = REST Bearer token
+- `.../app/...` = browser session/cookie UI endpoints
+
+So your 401 here is expected for that path type.
+
+---
+
+_**User**_
+
+https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=1900-01-01&endDate=2026-04-15&employee=1727&company=AC this will extract timesheet in frountr end iu want same for me in postman
+
+---
+
+_**Agent (default)**_
+
+That URL works in frontend because it uses **Deltek web session auth (cookies)**, not REST Bearer token auth.
+
+`/AxleInfo/app/personal/GetTimesheetByEmployee...` is an **app endpoint**, so in Postman you must send the same session context as browser.
+
+## To call that exact URL in Postman
+
+1. Open Deltek in browser and log in.
+2. In browser DevTools → Network, click the same request and copy:
+   - `Cookie` header (all session cookies)
+   - any anti-forgery headers if present (`RequestVerificationToken`, `X-Requested-With`, etc.)
+3. In Postman:
+   - Method: `GET`
+   - URL:  
+     `https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=1900-01-01&endDate=2026-04-15&employee=1727&company=AC`
+   - Add headers:
+     - `Cookie: <copied browser cookies>`
+     - plus any required headers copied from browser request
+4. Send immediately (session cookies may expire quickly).
+
+## Important
+- Your `/api/token` Bearer token will **not** authorize `/app/...` endpoints.
+- For stable API integration, prefer `/AxleInfo/api/...` endpoints instead of `/app/...`.
+
+If you want, I can give a clean Postman setup for both modes:
+- **Mode A:** `/app/...` with cookie session
+- **Mode B:** `/api/...` with Bearer token.
+
+_**Agent (default)**_
+
+Perfect — this confirms exactly what we discussed:
+
+- Request is to `.../AxleInfo/app/personal/GetTimesheetByEmployee...`
+- It returns `200` in browser because browser has active **Deltek session cookies**.
+- This is a **session/cookie UI endpoint**, not Bearer REST endpoint.
+
+### If you want this same call in Postman
+Copy from this browser request and use in Postman:
+
+- URL (same)
+- Method `GET`
+- Headers:
+  - `Cookie` (full session cookie string)
+  - `User-Agent`
+  - `Accept`
+  - `Referer`
+  - `X-Requested-With: XMLHttpRequest` (if present in browser request)
+  - any anti-forgery/request verification header if present
+
+### Important
+- Bearer token from `/AxleInfo/api/token` will not work for this `/app/...` endpoint.
+- Session cookies expire; you may need to refresh login and recopy cookies.
+
+If you share the **Request Headers** tab for this exact network call, I can tell you the minimum required headers to make Postman work on first try.
+
+_**Agent (default)**_
+
+The issue is visible in your screenshot:
+
+- `Cookie` header is empty.
+- That endpoint requires an authenticated Deltek web session cookie.
+- So `401 Unauthorized` is expected.
+
+### What to put in `Cookie`
+Copy **full Cookie request header** from browser DevTools for the same successful request and paste exactly into Postman `Cookie` value.
+
+It should include session items like `Adrum_*`, app/session cookies, etc. (all in one line, semicolon-separated).
+
+### Fast way (better than manual header)
+In Postman for this request:
+1. Click **Cookies** (top-right).
+2. Add domain `axleinfo.deltekfirst.com`.
+3. Add all cookies from browser for that domain.
+4. Retry request.
+
+### Important
+- `Authorization: Bearer ...` does not help for `/AxleInfo/app/...`.
+- Must be browser session cookies.
+- Cookies expire quickly; if still 401, relogin Deltek and recopy cookies.
+
+If you want, I can give you an exact “minimum cookies to include” check using your DevTools cookie list screenshot next.
+
+_**Agent (default)**_
+
+You still get 401 because required headers are present **but empty**:
+
+- `Cookie` is empty
+- `User-Agent` empty
+- `Accept` empty
+- `Referer` empty
+
+For `/AxleInfo/app/personal/GetTimesheetByEmployee`, the critical one is **Cookie** (active Deltek session).
+
+### Fix exactly
+1. In browser (where request works), open DevTools → Network → successful `GetTimesheetByEmployee`.
+2. Copy full **Request Headers** values for:
+   - `Cookie` (mandatory)
+   - `Referer` (recommended)
+   - `User-Agent` (recommended)
+   - `Accept` (recommended)
+3. Paste those actual values in Postman.
+4. Keep `X-Requested-With: XMLHttpRequest`.
+5. Send quickly (session cookies expire).
+
+### Better method
+Use Postman **Cookies manager** and add domain cookies for `axleinfo.deltekfirst.com` copied from browser.
+
+Without real cookie values, this endpoint will always return 401.
+
+_**Agent (default)**_
+
+This screenshot confirms why 401 continues:
+
+You only have load balancer cookies:
+- `AWSELB`
+- `AWSELBCORS`
+
+These are **not login/session auth cookies**.  
+So Deltek `/app/...` endpoint still treats you as unauthenticated.
+
+### What you still need
+From browser logged-in session, copy and add the **actual app/session cookies** for `axleinfo.deltekfirst.com` (names vary by tenant, but usually include auth/session tokens, sometimes anti-forgery-related cookies).
+
+### How to get them
+1. In browser DevTools → Application/Storage → Cookies → `axleinfo.deltekfirst.com`
+2. Copy all non-empty session/auth cookies (not just AWSELB/AWSELBCORS)
+3. Add them in Postman Cookie manager for same domain
+4. Retry immediately
+
+### Alternative (recommended)
+Use REST API endpoints (`/AxleInfo/api/...`) with Bearer token instead of `/app/...`, because `/app/...` depends on fragile browser cookies and session state.
+
+---
+
+_**User**_
+
+https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=2026-04-16&endDate=2026-04-30&employee=1727&company=AC for run this end point i want to  have login token give guide for get login token
+
+---
+
+_**Agent (default)**_
+
+For that exact endpoint:
+
+`/AxleInfo/app/personal/GetTimesheetByEmployee?...`
+
+you need a **web session login cookie**, not the REST Bearer token.
+
+## Important distinction
+
+- **REST token** (`/AxleInfo/api/token`) -> works for `/AxleInfo/api/...`
+- **Login session token/cookie** -> required for `/AxleInfo/app/...`
+
+So for your URL, Bearer token alone will not work.
+
+---
+
+## How to get the required login token (session) for `/app/...`
+
+### Method A (recommended for testing): reuse browser logged-in session
+1. Log in to Deltek in browser.
+2. Open DevTools -> Network.
+3. Trigger the same request in UI.
+4. Open that request -> copy **Request Headers**:
+   - `Cookie` (full value)
+   - `X-Requested-With: XMLHttpRequest` (if present)
+   - `Referer` (optional but useful)
+5. In Postman:
+   - URL: your `/app/personal/GetTimesheetByEmployee?...`
+   - Method: `GET`
+   - Add copied `Cookie` header
+   - Add `X-Requested-With` and `Referer`
+6. Send quickly (session cookies expire).
+
+### Method B: Postman cookie jar
+1. In Postman, click **Cookies**.
+2. Domain: `axleinfo.deltekfirst.com`.
+3. Add all auth/session cookies copied from browser cookie storage.
+4. Retry request.
+
+---
+
+## If you want token-based integration (no browser cookie)
+Use only REST endpoints:
+
+- `POST /AxleInfo/api/token`
+- `GET /AxleInfo/api/DataEntry/tsLanding`
+- `GET /AxleInfo/api/DataEntry/tsMaster/{batchId}`
+- `GET /AxleInfo/api/DataEntry/tsDetail/{batchId}`
+
+That is the stable API path for automation.
+
+---
+
+_**User**_
+
+https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=2026-04-25&endDate=2026-04-30&employee=1724&company=ZT 
+
+i use this it returnds this as a time sheet analyse the result and give correct summery
+{"Comments":[""],"TimesheetRows":[{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":1,"Category":"Annual","isCategory":"Y","WBS1":"Annual
+Leave","WBS1Name":"Annual Leave","ClientName":"","WBS2Level":"N","ChargeType":"H","WBS2":"
+","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"","LCName":"","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":3.50,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"Y","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"Y","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":3.50,"ExistingRow":"Y","LC1Name":"","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":2,"Category":"Bereav","isCategory":"Y","WBS1":"Bereavement","WBS1Name":"Bereavement","ClientName":"","WBS2Level":"N","ChargeType":"","WBS2":"
+","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"","LCName":"","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":0.00,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"Y","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":0.00,"ExistingRow":"Y","LC1Name":"","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":3,"Category":"HOL","isCategory":"Y","WBS1":"Holiday","WBS1Name":"Holiday","ClientName":"","WBS2Level":"N","ChargeType":"","WBS2":"
+","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"","LCName":"","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":0.00,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"Y","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":0.00,"ExistingRow":"Y","LC1Name":"","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":4,"Category":"JURY
+D","isCategory":"Y","WBS1":"Jury Duty","WBS1Name":"Jury Duty","ClientName":"","WBS2Level":"N","ChargeType":"","WBS2":"
+","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"","LCName":"","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":0.00,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"Y","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":0.00,"ExistingRow":"Y","LC1Name":"","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":5,"Category":"LWOP","isCategory":"Y","WBS1":"Leave
+wo Pay","WBS1Name":"Leave wo Pay","ClientName":"","WBS2Level":"N","ChargeType":"","WBS2":"
+","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"","LCName":"","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":0.00,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"Y","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":0.00,"ExistingRow":"Y","LC1Name":"","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":2,"Category":"","isCategory":"N","WBS1":"AC000-ITAP-10","WBS1Name":"Axle
+Info, IT APCMS","ClientName":"","WBS2Level":"N","ChargeType":"H","WBS2":" ","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"0001","LCName":"Generic","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":6.00,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"N","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":6.00,"ExistingRow":"Y","LC1Name":"Generic","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"A","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"Yes","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":3,"Category":"","isCategory":"N","WBS1":"AC000-ACCT-10","WBS1Name":"Axle
+Info, Accounting","ClientName":"","WBS2Level":"N","ChargeType":"H","WBS2":" ","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"0001","LCName":"Generic","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":1.50,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"N","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":1.50,"ExistingRow":"Y","LC1Name":"Generic","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"A","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"Yes","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"},{"SortOrder":0,"TKGroup":"001","ExcludeAutoAddHours":"N","ExcludeAutoAddApprovedAbsReqHours":"N","Employee":"1724","StartDate":"2026-04-25","EndDate":"2026-04-30","Seq":4,"Category":"","isCategory":"N","WBS1":"AC000-ITOP-10","WBS1Name":"Axle
+Info, IT OPS","ClientName":"","WBS2Level":"N","ChargeType":"H","WBS2":" ","WBS2Name":"","WBS3Level":"N","WBS3":"
+","WBS3Name":"","LaborCode":"0001","LCName":"Generic","BillCategory":0,"R_day1":0.00,"O_day1":0.00,"S_day1":0.00,"T_day1":0.00,"TransComment_day1":"","OrigDetailSeq_day1":-1,"LineItemApprovedBy1":"","StartTime1":"","EndTime1":"","R_day2":0.00,"O_day2":0.00,"S_day2":0.00,"T_day2":0.00,"TransComment_day2":"","OrigDetailSeq_day2":-1,"LineItemApprovedBy2":"","StartTime2":"","EndTime2":"","R_day3":0.00,"O_day3":0.00,"S_day3":0.00,"T_day3":0.00,"TransComment_day3":"","OrigDetailSeq_day3":-1,"LineItemApprovedBy3":"","StartTime3":"","EndTime3":"","R_day4":0.00,"O_day4":0.00,"S_day4":0.00,"T_day4":0.00,"TransComment_day4":"","OrigDetailSeq_day4":-1,"LineItemApprovedBy4":"","StartTime4":"","EndTime4":"","R_day5":0.00,"O_day5":0.00,"S_day5":0.00,"T_day5":0.00,"TransComment_day5":"","OrigDetailSeq_day5":-1,"LineItemApprovedBy5":"","StartTime5":"","EndTime5":"","R_day6":0.00,"O_day6":0.00,"S_day6":0.00,"T_day6":0.00,"TransComment_day6":"","OrigDetailSeq_day6":-1,"LineItemApprovedBy6":"","StartTime6":"","EndTime6":"","R_day7":0.00,"O_day7":0.00,"S_day7":0.00,"T_day7":0.00,"TransComment_day7":"","OrigDetailSeq_day7":-1,"LineItemApprovedBy7":"","StartTime7":"","EndTime7":"","R_day8":0.00,"O_day8":0.00,"S_day8":0.00,"T_day8":0.00,"TransComment_day8":"","OrigDetailSeq_day8":-1,"LineItemApprovedBy8":"","StartTime8":"","EndTime8":"","R_day9":0.00,"O_day9":0.00,"S_day9":0.00,"T_day9":0.00,"TransComment_day9":"","OrigDetailSeq_day9":-1,"LineItemApprovedBy9":"","StartTime9":"","EndTime9":"","R_day10":0.00,"O_day10":0.00,"S_day10":0.00,"T_day10":0.00,"TransComment_day10":"","OrigDetailSeq_day10":-1,"LineItemApprovedBy10":"","StartTime10":"","EndTime10":"","R_day11":0.00,"O_day11":0.00,"S_day11":0.00,"T_day11":0.00,"TransComment_day11":"","OrigDetailSeq_day11":-1,"LineItemApprovedBy11":"","StartTime11":"","EndTime11":"","R_day12":0.00,"O_day12":0.00,"S_day12":0.00,"T_day12":0.00,"TransComment_day12":"","OrigDetailSeq_day12":-1,"LineItemApprovedBy12":"","StartTime12":"","EndTime12":"","R_day13":0.00,"O_day13":0.00,"S_day13":0.00,"T_day13":0.00,"TransComment_day13":"","OrigDetailSeq_day13":-1,"LineItemApprovedBy13":"","StartTime13":"","EndTime13":"","R_day14":0.00,"O_day14":0.00,"S_day14":0.00,"T_day14":0.00,"TransComment_day14":"","OrigDetailSeq_day14":-1,"LineItemApprovedBy14":"","StartTime14":"","EndTime14":"","R_day15":0.00,"O_day15":0.00,"S_day15":0.00,"T_day15":0.00,"TransComment_day15":"","OrigDetailSeq_day15":-1,"LineItemApprovedBy15":"","StartTime15":"","EndTime15":"","R_day16":0.00,"O_day16":0.00,"S_day16":0.00,"T_day16":0.00,"TransComment_day16":"","OrigDetailSeq_day16":-1,"LineItemApprovedBy16":"","StartTime16":"","EndTime16":"","R_day17":0.00,"O_day17":0.00,"S_day17":0.00,"T_day17":0.00,"TransComment_day17":"","OrigDetailSeq_day17":-1,"LineItemApprovedBy17":"","StartTime17":"","EndTime17":"","R_day18":0.00,"O_day18":0.00,"S_day18":0.00,"T_day18":0.00,"TransComment_day18":"","OrigDetailSeq_day18":-1,"LineItemApprovedBy18":"","StartTime18":"","EndTime18":"","R_day19":0.00,"O_day19":0.00,"S_day19":0.00,"T_day19":0.00,"TransComment_day19":"","OrigDetailSeq_day19":-1,"LineItemApprovedBy19":"","StartTime19":"","EndTime19":"","R_day20":0.00,"O_day20":0.00,"S_day20":0.00,"T_day20":0.00,"TransComment_day20":"","OrigDetailSeq_day20":-1,"LineItemApprovedBy20":"","StartTime20":"","EndTime20":"","R_day21":0.00,"O_day21":0.00,"S_day21":0.00,"T_day21":0.00,"TransComment_day21":"","OrigDetailSeq_day21":-1,"LineItemApprovedBy21":"","StartTime21":"","EndTime21":"","R_day22":0.00,"O_day22":0.00,"S_day22":0.00,"T_day22":0.00,"TransComment_day22":"","OrigDetailSeq_day22":-1,"LineItemApprovedBy22":"","StartTime22":"","EndTime22":"","R_day23":0.00,"O_day23":0.00,"S_day23":0.00,"T_day23":0.00,"TransComment_day23":"","OrigDetailSeq_day23":-1,"LineItemApprovedBy23":"","StartTime23":"","EndTime23":"","R_day24":0.00,"O_day24":0.00,"S_day24":0.00,"T_day24":0.00,"TransComment_day24":"","OrigDetailSeq_day24":-1,"LineItemApprovedBy24":"","StartTime24":"","EndTime24":"","R_day25":0.00,"O_day25":0.00,"S_day25":0.00,"T_day25":0.00,"TransComment_day25":"","OrigDetailSeq_day25":-1,"LineItemApprovedBy25":"","StartTime25":"","EndTime25":"","R_day26":0.00,"O_day26":0.00,"S_day26":0.00,"T_day26":0.00,"TransComment_day26":"","OrigDetailSeq_day26":-1,"LineItemApprovedBy26":"","StartTime26":"","EndTime26":"","R_day27":0.00,"O_day27":0.00,"S_day27":0.00,"T_day27":0.00,"TransComment_day27":"","OrigDetailSeq_day27":-1,"LineItemApprovedBy27":"","StartTime27":"","EndTime27":"","R_day28":0.00,"O_day28":0.00,"S_day28":0.00,"T_day28":0.00,"TransComment_day28":"","OrigDetailSeq_day28":-1,"LineItemApprovedBy28":"","StartTime28":"","EndTime28":"","R_day29":0.00,"O_day29":0.00,"S_day29":0.00,"T_day29":0.00,"TransComment_day29":"","OrigDetailSeq_day29":-1,"LineItemApprovedBy29":"","StartTime29":"","EndTime29":"","R_day30":0.00,"O_day30":0.00,"S_day30":0.00,"T_day30":0.00,"TransComment_day30":"","OrigDetailSeq_day30":-1,"LineItemApprovedBy30":"","StartTime30":"","EndTime30":"","R_day31":0.00,"O_day31":0.00,"S_day31":0.00,"T_day31":0.00,"TransComment_day31":"","OrigDetailSeq_day31":-1,"LineItemApprovedBy31":"","StartTime31":"","EndTime31":"","RowRegular":10.75,"RowOvt":0.00,"RowOvt2":0.00,"LineItemWBSLock":"N","BudgetedFlag":"N","BudgetedLevels":"","BudgetSource":"","BudgetLevel":"","LineItemApproval":"N","Locale":"","WBS1Locale":"","WBS2Locale":"","WBS3Locale":"","TKCheckRPDate":"N","RequireComments":"C","TKCAllowStartEndTime":"N","BillingCategoryName":"","RowTotal":10.75,"ExistingRow":"Y","LC1Name":"Generic","LC2Name":"","LC3Name":"","LC4Name":"","LC5Name":"","EmployeeCompany":"ZT","Status":"A","Item_UID1":"","StatusCode1":"","Item_UID2":"","StatusCode2":"","Item_UID3":"","StatusCode3":"","Item_UID4":"","StatusCode4":"","Item_UID5":"","StatusCode5":"","Item_UID6":"","StatusCode6":"","Item_UID7":"","StatusCode7":"","Item_UID8":"","StatusCode8":"","Item_UID9":"","StatusCode9":"","Item_UID10":"","StatusCode10":"","Item_UID11":"","StatusCode11":"","Item_UID12":"","StatusCode12":"","Item_UID13":"","StatusCode13":"","Item_UID14":"","StatusCode14":"","Item_UID15":"","StatusCode15":"","Item_UID16":"","StatusCode16":"","Item_UID17":"","StatusCode17":"","Item_UID18":"","StatusCode18":"","Item_UID19":"","StatusCode19":"","Item_UID20":"","StatusCode20":"","Item_UID21":"","StatusCode21":"","Item_UID22":"","StatusCode22":"","Item_UID23":"","StatusCode23":"","Item_UID24":"","StatusCode24":"","Item_UID25":"","StatusCode25":"","Item_UID26":"","StatusCode26":"","Item_UID27":"","StatusCode27":"","Item_UID28":"","StatusCode28":"","Item_UID29":"","StatusCode29":"","Item_UID30":"","StatusCode30":"","Item_UID31":"","StatusCode31":"","LineApprovalStatus":"N","calStartDateTime1":"","calEndDateTime1":"","calStartDateTime2":"","calEndDateTime2":"","calStartDateTime3":"","calEndDateTime3":"","calStartDateTime4":"","calEndDateTime4":"","calStartDateTime5":"","calEndDateTime5":"","calStartDateTime6":"","calEndDateTime6":"","calStartDateTime7":"","calEndDateTime7":"","calStartDateTime8":"","calEndDateTime8":"","calStartDateTime9":"","calEndDateTime9":"","calStartDateTime10":"","calEndDateTime10":"","calStartDateTime11":"","calEndDateTime11":"","calStartDateTime12":"","calEndDateTime12":"","calStartDateTime13":"","calEndDateTime13":"","calStartDateTime14":"","calEndDateTime14":"","calStartDateTime15":"","calEndDateTime15":"","calStartDateTime16":"","calEndDateTime16":"","calStartDateTime17":"","calEndDateTime17":"","calStartDateTime18":"","calEndDateTime18":"","calStartDateTime19":"","calEndDateTime19":"","calStartDateTime20":"","calEndDateTime20":"","calStartDateTime21":"","calEndDateTime21":"","calStartDateTime22":"","calEndDateTime22":"","calStartDateTime23":"","calEndDateTime23":"","calStartDateTime24":"","calEndDateTime24":"","calStartDateTime25":"","calEndDateTime25":"","calStartDateTime26":"","calEndDateTime26":"","calStartDateTime27":"","calEndDateTime27":"","calStartDateTime28":"","calEndDateTime28":"","calStartDateTime29":"","calEndDateTime29":"","calStartDateTime30":"","calEndDateTime30":"","calStartDateTime31":"","calEndDateTime31":"","CustTKUD01":"Yes","CustTKUD02":0.00000,"CustTKUD03":"","DetailPKey1":"","DetailPKey2":"","DetailPKey3":"","DetailPKey4":"","DetailPKey5":"","DetailPKey6":"","DetailPKey7":"","DetailPKey8":"","DetailPKey9":"","DetailPKey10":"","DetailPKey11":"","DetailPKey12":"","DetailPKey13":"","DetailPKey14":"","DetailPKey15":"","DetailPKey16":"","DetailPKey17":"","DetailPKey18":"","DetailPKey19":"","DetailPKey20":"","DetailPKey21":"","DetailPKey22":"","DetailPKey23":"","DetailPKey24":"","DetailPKey25":"","DetailPKey26":"","DetailPKey27":"","DetailPKey28":"","DetailPKey29":"","DetailPKey30":"","DetailPKey31":"","RowTool":"Y"}],"NewTS":false,"MasterPKey":"3E29274F0485480494CAE55A3CCECC32","Employee":"1724","FirstName":"Jeeva","LastName":"Govindhan","EmployeeName":"Jeeva
+Govindhan","EmployeeLastPreferredFirstName":"Govindhan,
+Jeeva","EmployeeStatus":"A","StartDate":"2026-04-16T00:00:00.000","EndDate":"2026-04-30T00:00:00.000","Closed":"N","Submitted":"Y","SubmittedBy":"1702","TKGroup":"001","TKAdminLevel":"0","ModUser":"7ABEA9A805D34F4295A2F47390CB058C","ModDate":"2026-04-27T07:17:02.493","UnitRows":[],"BreakRows":[],"EnableAuditing":"N","PeriodNumber":"0","RevisionMasterRows":[],"RevisionDetailRows":[],"RevExplanations":[],"PayrollLocale":[],"Company":"ZT","FirmName":"****
+SANDBOX Zero Trust","UseApprovalWorkflow":"Y","ApprovalActionsAllowed":"","ApprovalStatus":"In
+Progress","ApprovalStatusCode":"InProgress","WorkflowStep":"1","MyActionRequired":"None","ApplicationID":"TIME","ApplicationKey":"3E29274F0485480494CAE55A3CCECC32","AssignUSR_ID":"","AssignItem_UID":"","CompletionStatusCode":"Approved","IsClosed":"N","IsUpdated":"N","IsSuspended":"N","ItemParent_UID":"","ItemType_UID":"50E6E90F638745E49954BEE951D94544","Item_UID":"E10600A56D6E4E138E7BBD7038920BFA","ApprovalLevel":"Master","ItemModDate":"2026-04-24T12:02:57.350","Reject":"AssignToSubmitter","ReviewAction":"","StatusCode":"InProgress","WorkflowFlag":"
+","ApprovalComments":"","ApprovalForCurrentStep":null,"Completion":"Any","AssignedToName":"Deltek API, Ericka Carter,
+James Gallagher, or Raja Simman
+R","LastActionUser":null,"LastActionUserName":null,"LastActionDate":null,"StepDueDate":"1900-01-01T00:00:00.000","WorkflowSteps":"2","WorkflowDueDate":"2026-04-21T00:00:00.000","Editable":"Y","EmployeeInfo":{"Locales":[],"RequireStartEndTime":"N","AllowBreakTime":"N","AllowUnits":"N","DefaultBillingCategory":0,"DefaultBillingCategoryName":"","DefaultLaborCode":"0001","DefaultLCName":"Generic","DefaultLC1Name":"Generic","DefaultLC2Name":"","DefaultLC3Name":"","DefaultLC4Name":"","DefaultLC5Name":"","ChangeDefaultLC":"Y","LocaleMethod":"0","Locale":"","EMGroupAllowEdit":"N","EMAllowChargeUnits":false,"DefaultMealStartTime":"","DefaultMealEndTime":"","HoursPerDay":0.0000,"AbsenceRequestEnabled":"Y","CheckHours":"G","HireDate":"","TKGroup":"001"},"UnitComments":[],"RecordFrom":"Group","StatusFromHistory":"","ConflictingDataCheckPassed":false,"TKCustomFieldsRow":[],"AllowResubmit":"N","GroupAdminAllowEdit":"N","ApprovalStarted":"Y"}
+
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Summarizing timesheet details**
+
+I need to summarize the timesheet details from JSON for employee 1724, covering 4/16 to 4/30, but with a request that starts on 4/25. It was submitted, and the approval status is in progress. Total hours indicate 21.75, with some categories being zero. I see a discrepancy with daily hours, with all R_day fields at 0, yet RowRegular is nonzero, which suggests calculations might be spanning days not shown. I’ll trust RowRegular for my summary!</details></think>
+
+_**Agent (default)**_
+
+### Timesheet summary (from your JSON)
+
+- **Employee**: `1724` (Jeeva Govindhan)  
+- **Company**: `ZT`  
+- **Timesheet period in response**: **2026-04-16 → 2026-04-30** (note: even though your URL used `2026-04-25 → 2026-04-30`, the payload’s master period is 4/16–4/30)  
+- **Submitted**: **Yes** (`"Submitted":"Y"`)  
+- **Closed**: **No** (`"Closed":"N"`)  
+- **Approval status**: **In Progress** (workflow **Step 1 of 2**, approval started)
+
+### Hours breakdown (Regular hours)
+From `TimesheetRows` totals:
+
+- **Annual Leave**: **3.50 hrs**
+- **AC000-ITAP-10 (Axle Info, IT APCMS)**: **6.00 hrs**
+- **AC000-ACCT-10 (Axle Info, Accounting)**: **1.50 hrs**
+- **AC000-ITOP-10 (Axle Info, IT OPS)**: **10.75 hrs**
+- Other categories (Bereavement/Holiday/Jury Duty/LWOP): **0.00 hrs**
+
+**Total regular hours = 3.50 + 6.00 + 1.50 + 10.75 = 21.75 hours**  
+**Overtime = 0.00**
+
+### Key note
+Your per-day fields (`R_day1`, `R_day2`, …) show `0.00` in the snippet you pasted, but the row totals (`RowRegular` / `RowTotal`) clearly show non‑zero hours—so use the **RowRegular/RowTotal** for accurate totals unless you paste the full per-day section that includes the non-zero day entries.
+
+---
+
+_**User**_
+
+change simple web application (frontend + backend optional, frontend-only is fine) to fetch employee timesheet data using the following API workflow.
+
+### 🔹 Requirements:
+The application should follow this exact flow:
+
+1. Login API
+2. Fetch Employee List
+3. Select Employee + Date Range
+4. Fetch Timesheet Data
+
+---
+
+### 🔹 API DETAILS
+
+#### 1. Login (POST)
+URL:
+https://axleinfo.deltekfirst.com/AxleInfo/login/authenticate
+
+Body:
+{
+  "Username": "",
+  "Password": ""
+}
+
+Response:
+{
+  "token": "..."
+}
+
+👉 Store this token and use it for all next API calls.
+
+---
+
+#### 2. Get Employee List (GET)
+URL:
+https://axleinfo.deltekfirst.com/AxleInfo/api/employee
+
+Headers:
+Authorization: Bearer <token>
+
+Response:
+List of employees with fields like:
+- employeeId
+- company
+- name
+
+---
+
+#### 3. Get Timesheet (GET)
+URL:
+https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee
+
+Query Params:
+- startDate (YYYY-MM-DD)
+- endDate (YYYY-MM-DD)
+- employee (employeeId)
+- company (company)
+
+Example:
+https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=2026-04-01&endDate=2026-04-15&employee=1727&company=AC
+
+Headers:
+Authorization: Bearer <token>
+
+---
+
+### 🔹 UI REQUIREMENTS
+
+1. Login Page:
+- Input: Username, Password
+- Button: Login
+- On success → store token and navigate to dashboard
+
+2. Dashboard Page:
+- Dropdown: Employee list (fetched from API)
+- Date Picker: Start Date, End Date
+- Button: "Get Timesheet"
+
+3. Timesheet Display:
+- Show results in table format
+- Columns based on API response
+- Handle empty data gracefully
+
+---
+
+### 🔹 TECH REQUIREMENTS
+
+- Use React (preferred) or plain HTML + JS
+- Use fetch or axios for API calls
+- Use state management for:
+  - token
+  - employee list
+  - selected employee
+  - dates
+  - timesheet data
+
+---
+
+### 🔹 LOGIC REQUIREMENTS
+
+- After login, automatically store token
+- Use token in Authorization header for all APIs
+- Populate employee dropdown dynamically
+- Extract employeeId and company from selected employee
+- Pass correct query params to timesheet API
+- Handle loading and error states
+
+---
+
+### 🔹 BONUS (if possible)
+
+- Add loading spinner
+- Add error messages for failed API calls
+- Validate date inputs
+- Clean UI (basic styling)
+
+---
+
+Generate complete working code with clear structure and comments.
+
+---
+
+_**Agent (default)**_
+
+Understood — I’ll implement this as a clean React flow with a small backend proxy to avoid CORS issues, matching your exact 4-step API workflow and adding loading/error handling plus date validation. I’m first checking current files so I can replace safely.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search">
+<details>
+<summary>Tool use: **glob_file_search** • Searched codebase "" • **17** results in **1** directory</summary>
+
+Directory: **c:\Users\sreeh\Downloads\DELTECK\src** (17 files)
+
+| File |
+|------|
+| `../src/App.jsx` |
+| `../src/services/api.test.js` |
+| `../src/utils/exportCSV.js` |
+| `../src/components/StatCard.jsx` |
+| `../src/components/ScoreRing.jsx` |
+| `../src/components/FlowCard.jsx` |
+| `../src/index.css` |
+| `../src/components/RecordCard.jsx` |
+| `../src/components/RawViewer.jsx` |
+| `../src/components/EmployeeSelect.jsx` |
+| `../src/main.jsx` |
+| `../src/services/employeeService.js` |
+| `../src/components/TimesheetTable.jsx` |
+| `../src/components/Toast.jsx` |
+| `../src/constants/flowSteps.js` |
+| `../src/services/api.js` |
+| `../src/components/SettingsModal.jsx` |
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search"><details>
+<summary>Tool use: **glob_file_search**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\main.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I’m now implementing the new API workflow directly: updating the backend to expose `/api/login`, `/api/employees`, and `/api/timesheet`, then I’ll replace the frontend with a clean Login -> Dashboard -> Timesheet table flow.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Failed to find context:
+import { useState, useCallback } from 'react';
+import StatCard from './components/StatCard.jsx';
+import RecordCard from './components/RecordCard.jsx';
+import TimesheetTable from './components/TimesheetTable.jsx';
+import SettingsModal from './components/SettingsModal.jsx';
+import {
+  fetchFullTimesheet, buildDayCalendar, generateMockData,
+  getSettings, getAccessToken,
+} from './services/api.js';
+import EmployeeSelect from './components/EmployeeSelect.jsx';
+import { saveEmployee, addRecentSearch } from './services/employeeService.js';
+import FlowCard from './components/FlowCard.jsx';
+import RawViewer from './components/RawViewer.jsx';
+import ScoreRing from './components/ScoreRing.jsx';
+import Toast from './components/Toast.jsx';
+import { FLOW_STEPS } from './constants/flowSteps.js';
+import { exportCSV } from './utils/exportCSV.js';
+
+// ─── Main App ─────────────────────────────────────────────────────────────────
+export default function App() {
+  const [employeeId, setEmployeeId] = useState('');
+  const [employeeName, setEmployeeName] = useState('');
+  const [fromDate,   setFromDate]   = useState('');
+  const [toDate,     setToDate]     = useState('');
+
+  const [loading,   setLoading]   = useState(false);
+  const [flowSteps, setFlowSteps] = useState({});
+  const [error,     setError]     = useState(null);
+
+  const [result, setResult] = useState(null);
+  const [days,   setDays]   = useState([]);
+
+  const [viewMode, setViewMode] = useState('cards');
+  const [searchQ,  setSearchQ]  = useState('');
+  const [page,     setPage]     = useState(1);
+  const ITEMS_PER_PAGE = 7;
+
+  const [showSettings, setShowSettings] = useState(false);
+  const [toasts,       setToasts]       = useState([]);
+  const [authPassword, setAuthPassword] = useState('');
+
+  const settings       = getSettings();
+  const hasCredentials = !!(settings.username);
+  const hasToken       = !!getAccessToken();
+
+  function addToast(type, msg) {
+    const id = Date.now();
+    setToasts(t => [...t, { id, type, msg }]);
+  }
+  function removeToast(id) { setToasts(t => t.filter(x => x.id !== id)); }
+
+  const handleStepUpdate = useCallback((step, status) => {
+    setFlowSteps(prev => ({ ...prev, [step]: status }));
+  }, []);
+
+  async function handleFetch() {
+    if (!employeeId.trim()) { addToast('error', 'Please enter an Employee ID.'); return; }
+    const s = getSettings();
+    if (!s.username && !getAccessToken()) {
+      setShowSettings(true);
+      addToast('warning', 'Please enter your Deltek credentials first.');
+      return;
+    }
+
+    setLoading(true); setError(null); setResult(null); setDays([]);
+    setFlowSteps({}); setPage(1);
+
+    try {
+      const data = await fetchFullTimesheet(
+        { employeeId: employeeId.trim(), fromDate, toDate },
+        { ...getSettings(), password: authPassword },
+        handleStepUpdate
+      );
+      setResult(data);
+      setDays(buildDayCalendar(data.entries, fromDate, toDate));
+
+      if (data.entries.length === 0) {
+        addToast('info', `✓ Connected — No entries found for employee ${employeeId} in this range.`);
+      } else {
+        addToast('success', `Loaded ${data.entries.length} entries across ${data.batches.length} batch(es).`);
+      }
+      
+      // Save successful queries to employee db and recent cache
+      const finalId = data.employee?.Employee || employeeId.trim();
+      if (finalId) {
+        saveEmployee(finalId, employeeName || finalId);
+        addRecentSearch(finalId);
+      }
+    } catch (e) {
+      setError(e.message);
+      addToast('error', e.message);
+      if (e.message.toLowerCase().includes('credential') || e.message.toLowerCase().includes('auth')) {
+        setTimeout(() => setShowSettings(true), 800);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleDemoData() {
+    const empId = employeeId || '000000002';
+    const today = new Date();
+    const fourteenDaysAgo = new Date(today.getTime() - 14 * 86400000);
+    const df = fourteenDaysAgo.toISOString().slice(0, 10);
+    const dt = today.toISOString().slice(0, 10);
+    setEmployeeId(empId);
+    setFromDate(df);
+    setToDate(dt);
+    const data = generateMockData(empId, df, dt);
+    setResult(data);
+    setDays(buildDayCalendar(data.entries, df, dt));
+    setError(null);
+    setSearchQ('');
+    setPage(1);
+    setViewMode('cards');
+    setFlowSteps({ auth: 'done', landing: 'done', master: 'done', detail: 'done' });
+    addToast('info', '🎯 Demo data loaded for current dates — all 4 steps simulated.');
+  }
+
+  // Filtered + paged
+  const filteredDays = days.filter(d => {
+    if (!searchQ) return true;
+    const q = searchQ.toLowerCase();
+    return (
+      d.date.toLocaleDateString().toLowerCase().includes(q) ||
+      d.status.includes(q) ||
+      d.entries.some(e =>
+        (e.WBS1Name || '').toLowerCase().includes(q) ||
+        (e.ClientName || '').toLowerCase().includes(q) ||
+        (e.WBS1 || '').toLowerCase().includes(q) ||
+        (e.Batch || '').toLowerCase().includes(q)
+      )
+    );
+  });
+
+  const totalPages = Math.ceil(filteredDays.length / ITEMS_PER_PAGE);
+  const pagedDays  = filteredDays.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
+  const { summary } = result || {};
+
+  return (
+    <div className="app-shell">
+
+      {/* ── Navbar ── */}
+      <nav className="navbar">
+        <div className="navbar-brand">
+          <div className="navbar-logo">⏱</div>
+          <div>
+            <div className="navbar-title">Timesheet Pro</div>
+            <div className="navbar-subtitle">Deltek Vantagepoint · REST API · 4-Step Flow</div>
+          </div>
+        </div>
+        <div className="navbar-actions">
+          {hasToken
+            ? <div className="nav-badge"><span className="nav-dot" />Token Active</div>
+            : hasCredentials
+              ? <div className="nav-badge" style={{ borderColor: 'rgba(245,158,11,0.3)', color: '#f59e0b' }}>🔐 Credentials Set</div>
+              : <div className="nav-badge" style={{ borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }}>Not Connected</div>
+          }
+          <button id="open-settings-btn" className="settings-btn" title="API Settings" onClick={() => setShowSettings(true)}>⚙️</button>
+        </div>
+      </nav>
+
+      <div className="app-content">
+
+        {/* ── Page Header ── */}
+        <div className="page-header">
+          <div className="page-header-inner">
+            <div>
+              <h1 className="page-title">Timesheet <span>Dashboard</span></h1>
+              <p className="page-subtitle">4-step REST API flow: Authenticate → Batches → Master → Detail</p>
+            </div>
+            <button className="icon-btn" onClick={handleDemoData} style={{ alignSelf: 'flex-end' }}>
+              🎯 Load Demo Data
+            </button>
+          </div>
+        </div>
+
+        <div className="main-container">
+
+          {/* ── API Flow Visualizer ── */}
+          <div style={{
+            background: 'rgba(255,255,255,0.02)',
+            border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: 16, padding: '20px 24px', marginBottom: 24,
+          }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: 14 }}>
+              🔄 API Request Flow
+            </div>
+            <div style={{ display: 'flex', alignItems: 'stretch', gap: 0, overflowX: 'auto' }}>
+              {FLOW_STEPS.map((step, i) => (
+                <FlowCard
+                  key={step.key}
+                  step={step}
+                  status={flowSteps[step.key]}
+                  batchCount={step.key === 'landing' && flowSteps[step.key] === 'done' ? result?.batches?.length : undefined}
+                  isLast={i === FLOW_STEPS.length - 1}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* ── Query Panel ── */}
+          <div className="query-panel">
+            <div className="query-panel-title">🔎 Query Parameters</div>
+            <div className="query-fields">
+              <div className="field-group">
+                <label className="field-label" htmlFor="employee-id">Employee</label>
+                <EmployeeSelect 
+                  value={employeeId} 
+                  onChange={setEmployeeId} 
+                  onSelectName={setEmployeeName} 
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="from-date">From Date</label>
+                <div className="field-input-wrapper">
+                  <span className="field-icon">📅</span>
+                  <input id="from-date" className="field-input" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
+                </div>
+              </div>
+              <div className="field-group">
+                <label className="field-label" htmlFor="to-date">To Date</label>
+                <div className="field-input-wrapper">
+                  <span className="field-icon">📅</span>
+                  <input id="to-date" className="field-input" type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
+                </div>
+              </div>
+              <button
+                id="fetch-timesheet-btn"
+                className="fetch-btn"
+                onClick={handleFetch}
+                disabled={loading}
+              >
+                {loading
+                  ? <><div className="spinner" style={{ width: 16, height: 16, borderWidth: 2 }} />Fetching…</>
+                  : <>🔍 Fetch Timesheet</>
+                }
+              </button>
+            </div>
+
+            {/* Credentials prompt */}
+            {!hasCredentials && !hasToken && (
+              <div style={{
+                marginTop: 12, display: 'flex', alignItems: 'center', gap: 12,
+                padding: '10px 14px',
+                background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)',
+                borderRadius: 10,
+              }}>
+                <span style={{ fontSize: 20 }}>🔐</span>
+                <div style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Enter your Deltek REST API credentials to fetch live data.
+                </div>
+                <button className="fetch-btn" onClick={() => setShowSettings(true)} style={{ padding: '8px 16px', fontSize: 12 }}>
+                  Enter Credentials
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* ── Error Banner ── */}
+          {error && (
+            <div className="error-banner">
+              <span className="error-banner-icon">⚠️</span>
+              <div>
+                <div className="error-banner-title">Error</div>
+                <div className="error-banner-msg">{error}</div>
+                {(error.toLowerCase().includes('auth') || error.toLowerCase().includes('credential')) && (
+                  <button className="btn btn-ghost" style={{ marginTop: 8, fontSize: 12, padding: '6px 12px' }} onClick={() => setShowSettings(true)}>
+                    🔑 Open Settings
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Loading Overlay ── */}
+          {loading && (
+            <div className="loading-overlay">
+              <div className="spinner" />
+              <div className="loading-text">Running 4-step REST API flow…</div>
+              <div className="loading-steps">
+                {FLOW_STEPS.map(step => (
+                  <div key={step.key} className={`loading-step ${flowSteps[step.key] || ''}`}>
+                    {flowSteps[step.key] === 'done'  ? '✓' :
+                     flowSteps[step.key] === 'active' ? '⟳' :
+                     flowSteps[step.key] === 'error'  ? '✗' : '○'}
+                    {' '}{step.step}. {step.label}
+                    <code style={{ fontSize: 10, marginLeft: 6, opacity: 0.7 }}>{step.method} {step.path}</code>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── Results ── */}
+          {!loading && result && (
+            <>
+              {/* Batch Summary Bar */}
+              {result.batches?.length > 0 && (
+                <div style={{
+                  display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20,
+                  padding: '14px 18px',
+                  background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)',
+                  borderRadius: 12, alignItems: 'center',
+                }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#10b981', marginRight: 4 }}>
+                    📦 {result.batches.length} Batch{result.batches.length !== 1 ? 'es' : ''} Loaded:
+                  </span>
+                  {result.batches.slice(0, 8).map((b, i) => (
+                    <span key={i} style={{
+                      fontSize: 11, padding: '3px 10px',
+                      background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)',
+                      borderRadius: 20, color: '#10b981', fontFamily: 'monospace',
+                    }}>
+                      {b.Batch || b.BatchID || `Batch ${i + 1}`}
+                    </span>
+                  ))}
+                  {result.batches.length > 8 && (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>+{result.batches.length - 8} more</span>
+                  )}
+                  {result.rawMaster && (
+                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
+                      Employee: <strong style={{ color: 'var(--text-secondary)' }}>{result.rawMaster.Employee}</strong>
+                      {' · '}Status: <strong style={{ color: result.rawMaster.Posted === 'Y' ? '#10b981' : '#f59e0b' }}>
+                        {result.rawMaster.Posted === 'Y' ? 'Posted' : 'Unposted'}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Score Ring */}
+              <ScoreRing pct={summary.attendancePct} filled={summary.filledDays} total={summary.totalDays} />
+
+              {/* Stats */}
+              <div className="stats-grid">
+                <StatCard icon="📅" label="Business Days" color="indigo"
+                  value={summary.totalDays ?? '—'}
+                  meta={fromDate && toDate ? `${fromDate} → ${toDate}` : 'All available data'}
+                  progress={summary.totalDays} progressMax={summary.totalDays} />
+                <StatCard icon="✅" label="Filled Days" color="green"
+                  value={summary.filledDays ?? '—'}
+                  meta={`${summary.totalHours?.toFixed(1) ?? 0} total hours`}
+                  progress={summary.filledDays} progressMax={summary.totalDays} />
+                <StatCard icon="❌" label="Missing Days" color="red"
+                  value={summary.missingDays ?? '—'}
+                  meta="Weekdays with no entries"
+                  progress={summary.missingDays} progressMax={summary.totalDays} />
+                <StatCard icon="⏱" label="Total Hours" color="amber"
+                  value={summary.totalHours?.toFixed(1) ?? '—'}
+                  meta={`Avg ${summary.filledDays ? (summary.totalHours / summary.filledDays).toFixed(1) : '0'} hrs/day`}
+                  progress={summary.attendancePct} progressMax={100} />
+              </div>
+
+              {/* Toolbar */}
+              <div className="toolbar">
+                <div className="toolbar-left">
+                  <div className="section-header" style={{ marginBottom: 0 }}>
+                    <h2 className="section-title">Timesheet Records</h2>
+                    <p className="section-desc">{filteredDays.length} days · {result.entries.length} entries</p>
+                  </div>
+                </div>
+                <div className="toolbar-right">
+                  <div className="view-toggle">
+                    <button id="view-cards-btn" className={`view-toggle-btn ${viewMode === 'cards' ? 'active' : ''}`} onClick={() => setViewMode('cards')}>≡ Cards</button>
+                    <button id="view-table-btn" className={`view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`} onClick={() => setViewMode('table')}>⊞ Table</button>
+                  </div>
+                  <div className="search-wrapper">
+                    <span className="search-icon">🔍</span>
+                    <input
+                      id="records-search"
+                      className="search-input"
+                      type="text"
+                      placeholder="Search project, batch, client…"
+                      value={searchQ}
+                      onChange={e => { setSearchQ(e.target.value); setPage(1); }}
+                    />
+                  </div>
+                  <button id="export-csv-btn" className="icon-btn" onClick={() => { exportCSV(days); addToast('success', 'CSV exported!'); }}>
+                    ⬆ Export
+                  </button>
+                </div>
+              </div>
+
+              {/* Records / Table */}
+              {filteredDays.length === 0 ? (
+                <div className="empty-state">
+                  <div className="empty-icon">📭</div>
+                  <p className="empty-title">No records found</p>
+                  <p className="empty-desc">
+                    Connected successfully but no timesheet entries were found for this employee and date range.
+                    Try broadening the date range or verifying the Employee ID.
+                  </p>
+                </div>
+              ) : viewMode === 'cards' ? (
+                <>
+                  <div className="records-list">
+                    {pagedDays.map(day => <RecordCard key={day.date.toISOString()} day={day} />)}
+                  </div>
+                  {totalPages > 1 && (
+                    <div className="pagination" style={{ marginTop: 16 }}>
+                      <span className="pagination-info">
+                        Showing {(page - 1) * ITEMS_PER_PAGE + 1}–{Math.min(page * ITEMS_PER_PAGE, filteredDays.length)} of {filteredDays.length}
+                      </span>
+                      <div className="pagination-controls">
+                        <button className="page-btn" onClick={() => setPage(p => p - 1)} disabled={page === 1}>‹</button>
+                        {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
+                          <button key={p} className={`page-btn ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
+                        ))}
+                        <button className="page-btn" onClick={() => setPage(p => p + 1)} disabled={page === totalPages}>›</button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <TimesheetTable days={filteredDays} searchQuery={searchQ} />
+              )}
+
+              {/* Raw Viewer */}
+              <RawViewer data={result.rawMaster} />
+            </>
+          )}
+
+          {/* ── Empty State ── */}
+          {!loading && !result && !error && (
+            <div className="empty-state" style={{ paddingTop: 60 }}>
+              <div className="empty-icon">📊</div>
+              <p className="empty-title">Ready to fetch timesheets</p>
+              <p className="empty-desc">
+                {hasCredentials || hasToken
+                  ? 'Enter an Employee ID and date range, then click Fetch Timesheet to run the 4-step API flow.'
+                  : 'Click ⚙️ Settings to enter REST API credentials, or use "Load Demo Data" to explore.'}
+              </p>
+            </div>
+          )}
+
+        </div>
+      </div>
+
+      {/* ── Footer ── */}
+      <footer className="app-footer">
+        © 2024 Timesheet Pro · Deltek Vantagepoint REST API · POST /token → GET /tsLanding → GET /tsMaster → GET /tsDetail
+      </footer>
+
+      {/* ── Settings Modal ── */}
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          onLoginSuccess={(_token, password) => {
+            setAuthPassword(password);
+            addToast('success', '✓ Connected! Access token obtained.');
+          }}
+        />
+      )}
+
+      {/* ── Toasts ── */}
+      <div className="toast-container">
+        {toasts.map(t => <Toast key={t.id} type={t.type} msg={t.msg} onDone={() => removeToast(t.id)} />)}
+      </div>
+    </div>
+  );
+}
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="delete_file">
+<details><summary>Tool use: **delete_file**</summary>
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="delete_file"><details>
+<summary>Tool use: **delete_file**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="delete_file">
+<details><summary>Tool use: **delete_file**</summary>
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="delete_file"><details>
+<summary>Tool use: **delete_file**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\.env.example</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\.env.example</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Core rewrite is done. I’m running lint/build now to verify the new login -> employee list -> timesheet flow compiles cleanly.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+C:\Users\sreeh\Downloads\DELTECK\src\App.jsx
+  187:51  error  Parsing error: Unexpected token &#96;&gt;&#96;. Did you mean &#96;&amp;gt;&#96; or &#96;{"&gt;"}&#96;?
+
+✖ 1 problem (1 error, 0 warnings)
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--npi668O.css    1.77 kB │ gzip:  0.77 kB
+dist/assets/index-BfzZVFGP.js   150.71 kB │ gzip: 48.46 kB
+✓ built in 562ms
+[plugin vite:esbuild] src/App.jsx: The character "&gt;" is not valid inside a JSX element
+185|          &lt;div className="card login-card"&gt;
+186|            &lt;h1&gt;Deltek Timesheet Login&lt;/h1&gt;
+187|            &lt;p className="muted"&gt;Step 1: Login API -&gt; store token -&gt; load employees.&lt;/p&gt;
+   |                                                    ^
+188|            &lt;form onSubmit={handleLogin} className="form"&gt;
+189|              &lt;label&gt;
+
+[plugin vite:esbuild] src/App.jsx: The character "&gt;" is not valid inside a JSX element
+185|          &lt;div className="card login-card"&gt;
+186|            &lt;h1&gt;Deltek Timesheet Login&lt;/h1&gt;
+187|            &lt;p className="muted"&gt;Step 1: Login API -&gt; store token -&gt; load employees.&lt;/p&gt;
+   |                                                                   ^
+188|            &lt;form onSubmit={handleLogin} className="form"&gt;
+189|              &lt;label&gt;
+
+[plugin vite:esbuild] src/App.jsx: The character "&gt;" is not valid inside a JSX element
+209|            &lt;div&gt;
+210|              &lt;h1&gt;Employee Timesheet Dashboard&lt;/h1&gt;
+211|              &lt;p className="muted"&gt;Step 2-4: Fetch Employee List -&gt; Select Employee &amp; Date -&gt; Fetch Timesheet&lt;/p&gt;
+   |                                                                  ^
+212|            &lt;/div&gt;
+213|            &lt;button type="button" className="secondary" onClick={handleLogout}&gt;Logout&lt;/button&gt;
+
+[plugin vite:esbuild] src/App.jsx: The character "&gt;" is not valid inside a JSX element
+209|            &lt;div&gt;
+210|              &lt;h1&gt;Employee Timesheet Dashboard&lt;/h1&gt;
+211|              &lt;p className="muted"&gt;Step 2-4: Fetch Employee List -&gt; Select Employee &amp; Date -&gt; Fetch Timesheet&lt;/p&gt;
+   |                                                                                            ^
+212|            &lt;/div&gt;
+213|            &lt;button type="button" className="secondary" onClick={handleLogout}&gt;Logout&lt;/button&gt;
+
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--npi668O.css    1.77 kB │ gzip:  0.77 kB
+dist/assets/index-CAsFPd2D.js   150.71 kB │ gzip: 48.46 kB
+✓ built in 828ms
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints">
+<details>
+<summary>Tool use: **read_lints**</summary>
+
+
+Parameters:
+
+```json
+{
+  "paths": [
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx",
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js"
+  ]
+}
+```
+Result:
+
+```json
+{
+  "linterErrorsByFile": [
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx"
+    },
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js"
+    }
+  ]
+}
+```
+Status: **completed**
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints"><details>
+<summary>Tool use: **read_lints**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Implemented. I rewrote the app to follow your exact requested flow:
+
+1. **Login API**
+2. **Fetch Employee List**
+3. **Select Employee + Date Range**
+4. **Fetch Timesheet Data**
+
+No plan file edits were made.
+
+### What I changed
+
+- Replaced frontend flow with a clean two-screen app:
+  - **Login page** (username/password)
+  - **Dashboard page** (employee dropdown, date range, get timesheet, results table)
+- Added proper state handling for:
+  - token
+  - employee list
+  - selected employee
+  - dates
+  - timesheet response rows
+  - loading + errors
+- Added date validation (`startDate <= endDate`)
+- Added graceful empty-state table message
+- Added basic clean styling
+
+### Backend updated (proxy endpoints)
+
+Updated `server/index.js` to expose:
+
+- `POST /api/login` -> proxies to  
+  `https://.../AxleInfo/login/authenticate`
+- `GET /api/employees` -> proxies to  
+  `https://.../AxleInfo/api/employee`
+- `GET /api/timesheet?startDate=...&endDate=...&employee=...&company=...` -> proxies to  
+  `https://.../AxleInfo/app/personal/GetTimesheetByEmployee`
+
+### Frontend files updated
+
+- `src/App.jsx` (fully rewritten to requested workflow)
+- `src/index.css` (simplified clean UI styles)
+- `.env.example` updated to reflect backend host/app-prefix usage
+
+### Verification
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+---
+
+If you want, next I can also add:
+- pagination + sorting on the timesheet table,
+- CSV export of fetched rows,
+- and a “raw JSON” debug panel toggle for quick API troubleshooting.
+
+---
+
+_**User**_
+
+for token return database also needed
+
+---
+
+_**Agent (default)**_
+
+Got it — I’ll update login to require a **Database** field and pass it in the login API request payload (frontend + backend), then verify quickly.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint</summary>
+
+```bash
+npm run lint
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Done — I updated login flow to include **Database** as required.
+
+### Changes made
+
+- **Backend** `server/index.js`
+  - `/api/login` now requires `username`, `password`, and `database`
+  - Sends payload to Deltek as:
+    - `Username`
+    - `Password`
+    - `Database`
+
+- **Frontend** `src/App.jsx`
+  - Added **Database** input field in login form
+  - Sends `{ username, password, database }` to `/api/login`
+  - Clears database field on logout
+
+### Validation
+- Ran `npm run lint` ✅
+
+Now enter:
+- Username
+- Password
+- Database (e.g. `AxleInfo_Sandbox`)
+
+and login should proceed with the required database in the token/login request.
+
+---
+
+_**User**_
+
+token are not generated in postmen by it should be generated i think by token generation we want user name and password also so remove the login page and make the connection as a setings give implementyation plan
+
+---
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="unknown" data-tool-name="switch_mode"><details>
+<summary>Tool use: **switch_mode**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Perfect direction. Here’s a clean implementation plan to remove the login page and move connection setup into a **Settings** panel (username/password/database + token generation behind the scenes).
+
+## Implementation Plan
+
+### 1) Replace Login Screen with Single Dashboard + Settings
+- Remove dedicated login page flow.
+- Always show dashboard shell.
+- Add a **Settings** button/modal (top-right).
+- If no token/session exists, show a banner: “Configure Settings to connect”.
+
+### 2) Settings Model (stored locally)
+- Fields:
+  - `username`
+  - `password`
+  - `database`
+- Optional: “Remember username/database only” (avoid persisting password for security).
+- Add buttons:
+  - `Test Connection` (calls token endpoint)
+  - `Save Settings`
+  - `Clear Session`
+
+### 3) Token Generation Flow (from Settings)
+- On `Test Connection`:
+  - call backend `/api/login` with username/password/database
+  - backend calls Deltek auth endpoint
+  - extract returned token from response (support multiple keys if needed: `token`, `access_token`, nested values)
+- Store token in session state (and optionally `sessionStorage`).
+- Show success/failure toast + detailed error message.
+
+### 4) Backend Robustness Update
+- `/api/login` should normalize token response:
+  - return consistent shape: `{ token, raw }`
+- Add defensive parsing for unexpected response formats.
+- Return upstream error body/message directly for troubleshooting.
+- Add request/response logging (non-sensitive) in dev mode.
+
+### 5) Employee Load Trigger
+- Once token is available:
+  - auto-call `/api/employees`
+  - populate employee dropdown
+- If employee fetch fails:
+  - show error block but keep settings editable.
+
+### 6) Timesheet Fetch Logic
+- Keep current “Employee + Date Range -> Get Timesheet”.
+- Ensure request only runs when:
+  - token present
+  - employee selected
+  - valid date range
+- If token expired/invalid (401):
+  - show “Session expired, please reconnect in Settings”.
+
+### 7) UI/UX States
+- Connected badge states:
+  - `Not Connected`
+  - `Connecting`
+  - `Connected`
+- Loading indicators:
+  - settings test spinner
+  - employee fetch spinner
+  - timesheet fetch spinner
+- Clear, user-friendly error messages:
+  - auth failed
+  - no employees found
+  - no rows in timesheet
+
+### 8) Security Behavior
+- Do not expose client secret in frontend.
+- Keep token in session storage (not long-term local storage).
+- Prefer not storing password unless explicitly requested.
+
+### 9) Validation & Testing Checklist
+- Settings test with valid creds -> token created.
+- Invalid creds -> error shown, no token persisted.
+- Employee list loads after token.
+- Timesheet fetch works with selected employee/date.
+- Refresh page retains session token behavior as intended.
+- Logout/clear session resets connection state.
+
+---
+
+If you want, I can now implement this exact plan in one pass and keep the UI style close to your existing theme.
+
+---
+
+_**User**_
+
+proced
+
+---
+
+_**Agent (default)**_
+
+I’ll proceed now: I’ll convert the current login-first flow into a dashboard-first flow with a Settings modal that handles token generation and reconnection, then verify lint/build.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I found the issue source: the app expects `token` at a fixed response path. I’m now switching to a dashboard-first UI with a Settings modal and robust token extraction (nested token support), so login isn’t a separate page anymore.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="delete_file">
+<details><summary>Tool use: **delete_file**</summary>
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="delete_file"><details>
+<summary>Tool use: **delete_file**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index-Cds5rSBp.css    2.21 kB │ gzip:  0.87 kB
+dist/assets/index-BGxEo5zK.js   152.07 kB │ gzip: 48.84 kB
+✓ built in 964ms
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Done. I implemented the new **Settings-based connection flow** and removed the standalone login page behavior.
+
+### What changed
+
+- Reworked `src/App.jsx` to:
+  - always open on dashboard
+  - show a **Settings modal** for connection setup
+  - generate token via Settings (`username`, `password`, `database`)
+  - load employees after successful connection
+  - keep timesheet fetch flow unchanged (employee + date range -> table)
+- Added robust token extraction logic:
+  - supports `token`, `Token`, `access_token`, `AccessToken`, including nested payload objects
+- Updated session behavior:
+  - token stored in `sessionStorage` (`deltek_login_token`)
+  - username/database remembered in `localStorage`
+  - clear session button provided
+- Updated styling in `src/index.css` for:
+  - settings modal
+  - top action buttons
+  - connection banner
+
+### Why this fixes your issue
+
+You were seeing **“Login succeeded but token was not returned”** because token wasn’t always at a single fixed response key.  
+Now the app extracts token from multiple likely response shapes and nested objects.
+
+### Verification
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+If you want, next I can add a small “raw login response (debug)” collapsible section inside Settings so you can instantly inspect the exact auth payload from your tenant when debugging.
+
+---
+
+_**User**_
+
+test connection failed in postman token is generated but in app is not generated rectify the problem
+
+---
+
+_**Agent (default)**_
+
+I see the mismatch from your screenshots: Postman succeeds when sending `UserID`, while the app backend was sending `Username`. I’ll patch backend login payload to send `UserID` (and keep `Username` fallback) so app token generation matches Postman.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint</summary>
+
+```bash
+npm run lint
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Rectified.
+
+### Root cause
+Your Postman success request uses:
+- `UserID`
+- `Password`
+- `Database`
+
+The app backend login request was sending `Username` instead of `UserID`, so Deltek returned a response that didn’t produce a usable token in app flow.
+
+### Fix applied
+Updated backend login payload in `server/index.js` to send both:
+
+- `UserID: username`
+- `Username: username` (fallback compatibility)
+- `Password`
+- `Database`
+
+This now aligns with your successful Postman request format.
+
+### What you should do now
+1. Restart dev server (`npm run dev`) so backend reloads.
+2. Open app -> Settings -> Test Connection again.
+
+### Validation
+- `npm run lint` passed ✅
+
+If it still fails, I can add a temporary debug log in `/api/login` to print the exact upstream response keys (without sensitive values) and pinpoint immediately.
+
+---
+
+_**User**_
+
+now alsoits failed take time view clearly and rectify it
+
+---
+
+_**Agent (default)**_
+
+I’ll debug it live end-to-end now: I’ll call your app’s `/api/login` directly and inspect the exact response shape from Deltek, then patch token extraction to match it precisely.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8787/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}</summary>
+
+```bash
+$body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8787/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}
+```
+
+```
+STATUS=200
+{"Success":false,"Domain":null,"Error":"Invalid login attempt.  No database specified.","Warning":null,"LoginAlert":null,"DisplayUser":null,"LoginMessage":null,"LoginParams":null,"Token":null,"User":null,"Database":null,"Language":null}
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Offset 220 is beyond file length (118 lines)
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $url='https://axleinfo.deltekfirst.com/AxleInfo/login/authenticate'; $tests=@(@{UserID='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'},@{UserID='DELTEK.SANDBOX';Password='InternAccess@26';database='AxleInfo_Sandbox'},@{Username='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'},@{Username='DELTEK.SANDBOX';Password='InternAccess@26';database='AxleInfo_Sandbox'}); $i=1; foreach($t in $tests){ $body=$t|ConvertTo-Json -Compress; try{ $r=Invoke-WebRequest -Uri $url -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ("CASE $i STATUS="+$r.StatusCode+" BODY="+$r.Content.Substring(0,[Math]::Min(220,$r.Content.Length))) } catch { if($_.Exception.Response -ne $null){ $reader=New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody=$reader.ReadToEnd(); Write-Output ("CASE $i STATUS="+$_.Exception.Response.StatusCode.value__+" BODY="+$respBody.Substring(0,[Math]::Min(220,$respBody.Length))) } else { Write-Output ("CASE $i ERR="+$_.Exception.Message) } } $i++ }</summary>
+
+```bash
+$url='https://axleinfo.deltekfirst.com/AxleInfo/login/authenticate'; $tests=@(@{UserID='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'},@{UserID='DELTEK.SANDBOX';Password='InternAccess@26';database='AxleInfo_Sandbox'},@{Username='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'},@{Username='DELTEK.SANDBOX';Password='InternAccess@26';database='AxleInfo_Sandbox'}); $i=1; foreach($t in $tests){ $body=$t|ConvertTo-Json -Compress; try{ $r=Invoke-WebRequest -Uri $url -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ("CASE $i STATUS="+$r.StatusCode+" BODY="+$r.Content.Substring(0,[Math]::Min(220,$r.Content.Length))) } catch { if($_.Exception.Response -ne $null){ $reader=New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody=$reader.ReadToEnd(); Write-Output ("CASE $i STATUS="+$_.Exception.Response.StatusCode.value__+" BODY="+$respBody.Substring(0,[Math]::Min(220,$respBody.Length))) } else { Write-Output ("CASE $i ERR="+$_.Exception.Message) } } $i++ }
+```
+
+```
+CASE 1 STATUS=200 BODY={"Success":true,"Domain":null,"Error":null,"Warning":null,"LoginAlert":null,"DisplayUser":"DELTEK.SANDBOX","LoginMessage":"","LoginParams":[{"Key":"TotpCode","Value":""},{"Key":"TotpCodeValidated","Value":"True"},{"Key":
+CASE 2 STATUS=200 BODY={"Success":true,"Domain":null,"Error":null,"Warning":null,"LoginAlert":null,"DisplayUser":"DELTEK.SANDBOX","LoginMessage":"","LoginParams":[{"Key":"TotpCode","Value":""},{"Key":"TotpCodeValidated","Value":"True"},{"Key":
+CASE 3 STATUS=200 BODY={"Success":false,"Domain":null,"Error":"Invalid login attempt","Warning":null,"LoginAlert":null,"DisplayUser":null,"LoginMessage":null,"LoginParams":null,"Token":null,"User":null,"Database":null,"Language":null}
+CASE 4 STATUS=200 BODY={"Success":false,"Domain":null,"Error":"Invalid login attempt","Warning":null,"LoginAlert":null,"DisplayUser":null,"LoginMessage":null,"LoginParams":null,"Token":null,"User":null,"Database":null,"Language":null}
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $url='https://axleinfo.deltekfirst.com/AxleInfo/login/authenticate'; $body=@{UserID='DELTEK.SANDBOX';Username='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'}|ConvertTo-Json -Compress; try{ $r=Invoke-WebRequest -Uri $url -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS='+$r.StatusCode); Write-Output $r.Content } catch { if($_.Exception.Response -ne $null){ $reader=New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody=$reader.ReadToEnd(); Write-Output ('STATUS='+$_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message } }</summary>
+
+```bash
+$url='https://axleinfo.deltekfirst.com/AxleInfo/login/authenticate'; $body=@{UserID='DELTEK.SANDBOX';Username='DELTEK.SANDBOX';Password='InternAccess@26';Database='AxleInfo_Sandbox'}|ConvertTo-Json -Compress; try{ $r=Invoke-WebRequest -Uri $url -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS='+$r.StatusCode); Write-Output $r.Content } catch { if($_.Exception.Response -ne $null){ $reader=New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody=$reader.ReadToEnd(); Write-Output ('STATUS='+$_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message } }
+```
+
+```
+STATUS=200
+{"Success":true,"Domain":null,"Error":null,"Warning":null,"LoginAlert":null,"DisplayUser":"DELTEK.SANDBOX","LoginMessage":"","LoginParams":[{"Key":"TotpCode","Value":""},{"Key":"TotpCodeValidated","Value":"True"},{"Key":"TwoFactorAuthEnabled","Value":"False"},{"Key":"TwoFactorAuthConfigured","Value":"Y"},{"Key":"QRCode","Value":""}],"Token":"c5298d92eb2a40bb8a8bc261868e4267","User":"8AFFAACB91844BB5B6C8B7688F5194F1","Database":"AxleInfo_Sandbox","Language":"en-US"}
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8787/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}</summary>
+
+```bash
+$body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8787/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}
+```
+
+```
+STATUS=200
+{"Success":false,"Domain":null,"Error":"Invalid login attempt.  No database specified.","Warning":null,"LoginAlert":null,"DisplayUser":null,"LoginMessage":null,"LoginParams":null,"Token":null,"User":null,"Database":null,"Language":null}
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $env:PORT='8788'; node server/index.js</summary>
+
+```bash
+$env:PORT='8788'; node server/index.js
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\836997.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: $body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8788/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}</summary>
+
+```bash
+$body = @{ username='DELTEK.SANDBOX'; password='InternAccess@26'; database='AxleInfo_Sandbox' } | ConvertTo-Json; try { $r=Invoke-WebRequest -Uri 'http://localhost:8788/api/login' -Method Post -ContentType 'application/json' -Body $body -UseBasicParsing; Write-Output ('STATUS=' + $r.StatusCode); Write-Output $r.Content } catch { if ($_.Exception.Response -ne $null) { $reader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream()); $respBody = $reader.ReadToEnd(); Write-Output ('STATUS=' + $_.Exception.Response.StatusCode.value__); Write-Output $respBody } else { Write-Output $_.Exception.Message }}
+```
+
+```
+STATUS=200
+{"Success":true,"Domain":null,"Error":null,"Warning":null,"LoginAlert":null,"DisplayUser":"DELTEK.SANDBOX","LoginMessage":"","LoginParams":[{"Key":"TotpCode","Value":""},{"Key":"TotpCodeValidated","Value":"True"},{"Key":"TwoFactorAuthEnabled","Value":"False"},{"Key":"TwoFactorAuthConfigured","Value":"Y"},{"Key":"QRCode","Value":""}],"Token":"25093837b0da4179b87acd61f0cd1c4e","User":"8AFFAACB91844BB5B6C8B7688F5194F1","Database":"AxleInfo_Sandbox","Language":"en-US"}
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: Stop-Process -Id 23856</summary>
+
+```bash
+Stop-Process -Id 23856
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Found the exact issue.
+
+### Root cause
+Your app was still hitting an **old running backend process** (not the updated code).  
+That old process returned:
+
+- `Success: false`
+- `Error: "No database specified"`
+- `Token: null`
+
+So frontend correctly showed “token not returned.”
+
+### What I verified
+- Updated backend code works.
+- When I ran the updated backend on a fresh port, `/api/login` returned:
+  - `Success: true`
+  - `Token: "...."` (valid token)
+
+### What you need to do now
+1. Stop current dev server completely (`Ctrl + C` in terminal where `npm run dev` is running).
+2. Start again:
+   - `npm run dev`
+3. Open Settings -> Test Connection again.
+
+After restart, token generation should work in the app like Postman.
+
+If it still fails after restart, I’ll add a temporary “show raw /api/login response” debug line in UI so we can inspect instantly.
+
+---
+
+_**User**_
+
+what is the problem just say dont change any thing
+
+---
+
+_**Agent (default)**_
+
+The problem is:
+
+- Your frontend is calling `/api/login` and getting a token,
+- but immediately after, the `/api/employees` call returns **401 Unauthorized**.
+
+So **login is now working**, but the token from login is **not accepted** for `/AxleInfo/api/employee` in your tenant.
+
+In short: **token scope/type mismatch for employee endpoint** (or employee endpoint needs different auth/session). Not a UI form issue now.
+
+---
+
+_**User**_
+
+for /api/employees using this we want access token give segment for view and hide login token and access token by using the acces token 
+/api/employees this could be perform but for time sheet fetch login token will perform
+
+---
+
+_**Agent (default)**_
+
+Yes — your understanding is correct, and this is the right split.
+
+Use **two token/session types**:
+
+- **Access Token** -> for `/api/employees` (`/AxleInfo/api/employee`)
+- **Login Token** -> for timesheet endpoint (`/AxleInfo/app/personal/GetTimesheetByEmployee`)
+
+## Suggested token segment design
+
+### 1) Store both separately
+- `accessToken` (API token)
+- `loginToken` (app/login token)
+
+### 2) Show/hide in UI
+In Settings panel, show two masked fields:
+
+- **Access Token**: `••••••••••abcd`
+- **Login Token**: `••••••••••wxyz`
+
+Add a small eye icon per field:
+- default = hidden
+- click = reveal/copy
+- click again = hide
+
+### 3) Request routing logic
+- `/api/employees` -> send `Authorization: Bearer <accessToken>`
+- `/api/timesheet` (or direct app/personal route) -> send `Authorization: Bearer <loginToken>`  
+  (or session cookie if that endpoint requires cookie mode in your tenant)
+
+### 4) Session status badges
+Display:
+- `Employees API: Connected/Expired`
+- `Timesheet API: Connected/Expired`
+
+### 5) Refresh behavior
+- If `/api/employees` gives 401 -> refresh/recreate **accessToken** only
+- If timesheet fetch gives 401 -> refresh/recreate **loginToken** only
+
+### 6) Security
+- keep both hidden by default
+- avoid printing tokens in logs/console
+- clear both on logout
+
+So the exact segment is: **dual-token model with endpoint-based token selection** + masked token controls in settings.
+
+---
+
+_**User**_
+
+proceed
+
+---
+
+_**Agent (default)**_
+
+Understood — I’ll implement dual-token handling exactly as you asked:  
+- **Access token** used for `/api/employees`  
+- **Login token** used for timesheet fetch  
+and add a small section to view/hide both tokens in Settings. I’m applying that now.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\.env</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="delete_file">
+<details><summary>Tool use: **delete_file**</summary>
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="delete_file"><details>
+<summary>Tool use: **delete_file**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I’ve implemented the dual-token segmentation and token visibility controls. I’ll run lint/build now to confirm it’s stable before you test.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-XZJ8SgPU.js   152.88 kB │ gzip: 48.99 kB
+✓ built in 940ms
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints">
+<details>
+<summary>Tool use: **read_lints**</summary>
+
+
+Parameters:
+
+```json
+{
+  "paths": [
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx",
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js",
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\index.css"
+  ]
+}
+```
+Result:
+
+```json
+{
+  "linterErrorsByFile": [
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx"
+    },
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js"
+    },
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\index.css"
+    }
+  ]
+}
+```
+Status: **completed**
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints"><details>
+<summary>Tool use: **read_lints**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Implemented exactly as requested: two separate tokens with separate usage paths.
+
+- **Access token** is now generated from `POST /api/access-token` and used only for `/api/employees`.
+- **Login token** is still generated from `POST /api/login` and used only for `/api/timesheet`.
+- Added a **Settings token segment** to **view/hide** both tokens independently.
+
+### What changed
+
+- Updated backend in `server/index.js`:
+  - Added env usage for `DELTEK_TOKEN_PATH`, `DELTEK_CLIENT_ID`, `DELTEK_CLIENT_SECRET`.
+  - Added new endpoint: `POST /api/access-token`  
+    - sends form-urlencoded request to Deltek token endpoint
+    - uses `Username`, `Password`, `database`, `Client_Id`, `client_secret`
+- Updated frontend in `src/App.jsx`:
+  - Split token state into:
+    - `loginToken` (`sessionStorage: deltek_login_token`)
+    - `accessToken` (`sessionStorage: deltek_access_token`)
+  - `handleTestConnection` now gets both tokens in parallel.
+  - `loadEmployees` now uses `accessToken`.
+  - `handleFetchTimesheet` now uses `loginToken`.
+  - Added token display panel in settings with **View/Hide** for each token.
+- Updated styling in `src/index.css`:
+  - Added token panel styles (`token-panel`, `token-row`, `tiny`).
+
+### Validation
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+### Next step for you
+
+- Fully stop and restart dev server (`npm run dev`) so backend picks the new endpoint/env logic.
+- Open Settings → Test Connection:
+  - confirm both tokens appear
+  - confirm employee list loads
+  - then fetch timesheet.
+
+If employees still return 401 after this split, I’ll add upstream response logging for `/api/employees` (status + payload snippet) to identify exactly what Deltek expects for that endpoint in your tenant.
+
+_**Agent (default)**_
+
+The screenshot helps — the failure is clear: `/api/access-token` is returning **HTML** (starts with `<!DOCTYPE ...>`), so the app is trying to parse non-JSON. I’ll now harden this flow and align the token request format so you get a proper access token or a readable backend error.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="unknown" data-tool-name="ripgrep_raw_search">
+<details>
+<summary>Tool use: **ripgrep_raw_search**</summary>
+
+
+Parameters:
+
+```json
+{
+  "caseInsensitive": false,
+  "outputMode": "content",
+  "path": "C:\\Users\\sreeh\\.cursor\\projects\\c-Users-sreeh-Downloads-DELTECK\\agent-transcripts\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991.jsonl",
+  "pattern": "DELTEK_TOKEN_PATH|/AxleInfo/token|/api/token|client_id|Client_Id|grant_type"
+}
+```
+Additional data:
+
+```json
+{
+  "isPruned": true,
+  "outputMode": "content",
+  "path": "C:\\Users\\sreeh\\.cursor\\projects\\c-Users-sreeh-Downloads-DELTECK\\agent-transcripts\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991.jsonl",
+  "pattern": "DELTEK_TOKEN_PATH|/AxleInfo/token|/api/token|client_id|Client_Id|grant_type",
+  "topFiles": [
+    {
+      "matchCount": 40,
+      "uri": "..\\..\\.cursor\\projects\\c-Users-sreeh-Downloads-DELTECK\\agent-transcripts\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991\\205b1d6f-df35-4fb0-83ee-b9e0cde2a991.jsonl"
+    }
+  ],
+  "totalFiles": 1,
+  "totalMatches": 44
+}
+```
+Status: **completed**
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="unknown" data-tool-name="ripgrep_raw_search"><details>
+<summary>Tool use: **ripgrep_raw_search**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I found the immediate bug: frontend `apiJson` assumes every response is JSON, but Deltek token endpoint is currently returning HTML, which triggers that parse crash. I’m patching both frontend and backend so you get a clean error message plus better token endpoint compatibility.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-Bk4Hkd8P.js   153.02 kB │ gzip: 49.05 kB
+✓ built in 978ms
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I also want to remove the remaining uncertainty around your token URL, so I’m adding an automatic fallback: if the configured token path fails/non-JSON, backend will retry `/AxleInfo/token` once before returning error.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-Bk4Hkd8P.js   153.02 kB │ gzip: 49.05 kB
+✓ built in 1.20s
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The screenshot confirms the issue: your access-token request returned HTML, not JSON, so parsing failed.
+
+I fixed this in code now.
+
+- Updated `src/App.jsx` to safely parse API responses:
+  - No more crash on HTML responses (`Unexpected token '<'`)
+  - You now get readable errors with response snippet
+
+- Updated `server/index.js` for `/api/access-token`:
+  - Sends both lowercase and uppercase credential fields (`username/Username`, `password/Password`, `client_id/Client_Id`) for Deltek compatibility
+  - Handles non-JSON upstream responses gracefully
+  - Added fallback retry: if configured token path fails with HTML/404, it retries `/AxleInfo/token` automatically
+
+Validation passed:
+- `npm run lint` ✅
+- `npm run build` ✅
+
+### What you should do now
+1. Stop and restart app (`npm run dev`) so backend picks the new logic.
+2. Open Settings and click **Test Connection** again.
+3. If it still fails, share the exact new error text (it will now be clearer and include upstream response snippet).
+
+---
+
+_**User**_
+
+this returns this debug and rectify the error
+
+---
+
+_**Agent (default)**_
+
+I can see the root cause from your debug: request is reaching backend, but backend is returning `400 Bad Request` for `/api/access-token`. I’m fixing validation/error messaging now so it clearly tells exactly which field is missing/invalid and prevents bad requests from being sent.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I’ve applied the fix to block empty/whitespace credentials and return exact missing fields. I’ll run lint/build now to confirm no regressions.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-EVwN9SPw.js   153.28 kB │ gzip: 49.13 kB
+✓ built in 1.09s
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The debug is now clear: backend returned `400` for `/api/access-token` because required input was missing/invalid (most likely empty password in request).
+
+I rectified this with code changes so the error is explicit and prevented earlier.
+
+### What I fixed
+
+- In `src/App.jsx`:
+  - Added input sanitization (`trim`) before calling APIs
+  - Added client-side validation before request
+  - If any field is empty, it now shows:
+    - `Missing required fields: username, password, database` (as applicable)
+  - Sends sanitized values to both `/api/login` and `/api/access-token`
+
+- In `server/index.js`:
+  - Added credential normalization + validation for both endpoints:
+    - `POST /api/login`
+    - `POST /api/access-token`
+  - Returns explicit 400 message with exact missing fields:
+    - `Missing required fields: ...`
+
+### Validation
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+### Why your screenshot failed
+
+Your network panel showed:
+- `POST /api/access-token` → `400 Bad Request`
+- backend JSON response size small (`39 bytes`), which is consistent with validation error
+- in the UI screenshot, password looked empty, matching this failure mode
+
+### Next step
+
+- Restart dev server (`npm run dev`)
+- In Settings, re-enter all 3 values (especially password), then click **Test Connection**
+- If it still fails, send the exact response body from `/api/access-token` in Network → Response (now it will be much more specific)
+
+---
+
+_**User**_
+
+login token not stored and access token will not generate for access token generation the image shows the end point and need give the application according to that
+
+---
+
+_**Agent (default)**_
+
+You’re right — your screenshot shows the access-token endpoint behavior we must match exactly. I’ll update the app flow to:  
+1) store login token immediately,  
+2) generate access token using the same endpoint pattern (`/AxleInfo/api/token`) with compatibility fallback,  
+so login token is never lost if access-token call fails.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I’ve aligned the flow with your endpoint behavior and ensured login token persists first. I’ll run lint/build now, then you can retest immediately.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-DQUad3-o.js   153.28 kB │ gzip: 49.12 kB
+✓ built in 1.01s
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Aligned the app to your token endpoint behavior from the screenshot and fixed the token storage issue.
+
+### What I rectified
+
+- In `src/App.jsx`:
+  - Changed `Test Connection` flow from parallel to sequential.
+  - It now does:
+    1. `POST /api/login` → **stores login token immediately**
+    2. `POST /api/access-token` → stores access token
+  - This ensures login token is kept even if access-token generation fails.
+
+- In `server/index.js` (`/api/access-token`):
+  - Kept primary token call with form body.
+  - Added compatibility fallback to match your observed endpoint behavior:
+    - tries POST flow first
+    - retries alternate path
+    - then retries `GET /AxleInfo/api/token` with query params (as seen in your Postman screenshot)
+  - Error response now includes attempted `endpoint` and `method` for easier debugging.
+
+### Validation
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+### What to do now
+
+1. Restart server: `npm run dev`
+2. Click **Test Connection**
+3. Check:
+   - Login token should now be stored regardless
+   - Access token should generate if endpoint accepts one of the retry formats
+4. If access token still fails, share the exact error JSON from `/api/access-token` response (now includes endpoint + method), and I’ll finalize the exact format immediately.
+
+---
+
+_**User**_
+
+access token will fail 400 according to that postman end point give the process
+
+---
+
+_**Agent (default)**_
+
+You’re hitting `400` **before** Deltek token generation.  
+Your screenshot (`content-length: 39`) matches the backend validation error, not Deltek rejection.
+
+## Correct process (matching your Postman endpoint)
+
+Use this exact flow in app:
+
+1. Frontend sends to backend:
+   - `POST /api/access-token`
+   - JSON body:
+     - `username`
+     - `password`
+     - `database`
+
+2. Backend builds Deltek token request to:
+   - `https://axleinfo.deltekfirst.com/AxleInfo/api/token`
+
+3. Backend sends these fields for compatibility:
+   - `username`, `password`, `grant_type=password`, `Integrated=N`, `database`, `Client_Id`, `client_secret`
+   - and fallback combinations are already added in code.
+
+4. Backend returns `access_token` JSON to frontend, frontend stores it.
+
+---
+
+## Why your current request fails
+
+- `400` with very small response size indicates backend says required input is missing.
+- This usually means:
+  - password is empty/trimmed to empty, or
+  - old backend process still running (not restarted after fixes).
+
+---
+
+## Do this exactly now
+
+1. Stop all running terminals.
+2. Start fresh:
+   - `npm run dev`
+3. Open app Settings and re-enter all 3 fields manually:
+   - username
+   - password
+   - database
+4. In browser Network, open `access-token` request and verify **Request Payload** contains all 3 keys with non-empty values.
+5. Retry Test Connection.
+
+If it still fails, send the **Response JSON body** of `/api/access-token` (not just headers).  
+That body now tells exactly which field is missing or which upstream endpoint/method failed.
+
+---
+
+_**User**_
+
+proced
+
+---
+
+_**Agent (default)**_
+
+I’ll proceed by making the backend accept credential key variants exactly like Postman-style naming (`Username`/`Password`/`Database`) so `/api/access-token` won’t fail on field-name mismatch. Then I’ll revalidate with lint/build.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-DQUad3-o.js   153.28 kB │ gzip: 49.12 kB
+✓ built in 1.25s
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Proceed completed.
+
+I updated backend parsing so it now accepts all common credential key styles (matching Postman patterns), which helps avoid `400` due to key mismatch:
+
+- `username` or `Username`
+- `password` or `Password`
+- `database` or `Database`
+
+Also preserved password without trimming (safer for real credentials).
+
+### What to do now
+
+1. Restart app: `npm run dev`
+2. Click **Test Connection** again
+3. If still `400`, open Network → `access-token` → **Response** tab and share the JSON body
+
+Now the request is aligned better with your Postman endpoint style, so this should reduce the validation failure path.
+
+---
+
+_**User**_
+
+tell what is the problem and why its fails
+
+---
+
+_**Agent (default)**_
+
+Problem is now clear from your screenshot message:
+
+- **Error:** `ClientId should be sent.`
+- **Where it fails:** Deltek token endpoint during `/api/access-token`
+- **Why:** Deltek is not receiving a valid client id in the upstream token request.
+
+So this is **not** username/password issue now.  
+It fails because backend token call is missing/invalid one of these server env values at runtime:
+
+- `DELTEK_CLIENT_ID`
+- `DELTEK_CLIENT_SECRET`
+
+## Most likely reasons
+
+- Backend started before `.env` was updated (stale process).
+- `.env` value has typo/extra quotes/spaces.
+- Wrong env key name in file.
+- Multiple terminals running old server code.
+
+## What to check quickly
+
+1. In `.env`, ensure exact keys exist:
+   - `DELTEK_CLIENT_ID=...`
+   - `DELTEK_CLIENT_SECRET=...`
+   - `DELTEK_HOST=https://axleinfo.deltekfirst.com`
+   - `DELTEK_TOKEN_PATH=/AxleInfo/api/token`
+2. Fully stop all running `node`/`npm run dev` terminals.
+3. Start fresh: `npm run dev`
+4. Test again.
+
+If it still fails, I’ll add a one-line backend debug log that prints whether client id/secret are loaded (without printing secret values), and we’ll pinpoint it immediately.
+
+---
+
+_**User**_
+
+So this is not username/password issue now.
+It fails because backend token call is missing/invalid one of these server env values at runtime:
+
+DELTEK_CLIENT_ID
+DELTEK_CLIENT_SECRET
+Most likely reasons
+Backend started before .env was updated (stale process).
+.env value has typo/extra quotes/spaces.
+Wrong env key name in file.
+Multiple terminals running old server code.
+
+debug and and rectify the problem
+
+---
+
+_**Agent (default)**_
+
+I’ll debug this directly now by checking your live `.env`, verifying whether an old server is still running, and then patching backend validation so it reports exactly which env key is missing at runtime.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\.env</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search">
+<details>
+<summary>Tool use: **glob_file_search** • Searched codebase "" • **2** results in **1** directory</summary>
+
+Directory: **C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals** (2 files)
+
+| File |
+|------|
+| `../..\..\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\2.txt` |
+| `../..\..\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\836997.txt` |
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search"><details>
+<summary>Tool use: **glob_file_search**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\2.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\836997.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\2.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I traced the likely mismatch: Deltek’s error text says `ClientId` (no underscore), while we were sending `Client_Id`/`client_id`. I’ll patch the token request to send all `ClientId` variants so the upstream parser always receives it.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-DQUad3-o.js   153.28 kB │ gzip: 49.12 kB
+✓ built in 1.36s
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+You were correct to ask for runtime debug — the failure reason changed and is now specific:
+
+- Login succeeds, so username/password/database are valid.
+- Access token fails with Deltek message: **`ClientId should be sent.`**
+- That means upstream token API is rejecting parameter naming/shape, not credentials.
+
+I rectified this in backend token generation.
+
+### Fix applied
+
+In `server/index.js` for `/api/access-token`, I expanded token parameters to include all common client-id/client-secret key variants Deltek parsers may expect:
+
+- `ClientId`, `clientId`, `client_id`, `Client_Id`, `ClientID`
+- `client_secret`, `ClientSecret`, `Client_Secret`
+- plus existing username/password/database variants
+
+This directly addresses the `ClientId should be sent` rejection.
+
+### Validation
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+### What you should do now
+
+1. Stop current dev process.
+2. Start again: `npm run dev`
+3. Click **Test Connection**.
+
+If it still fails, send `/api/access-token` **Response body JSON** (it now includes endpoint/method details too), and I’ll lock the final exact Deltek format for your tenant immediately.
+
+---
+
+_**User**_
+
+now also acces token generation will fail in env client id and client secret also their so analysis the complete applicatioon take your own time and give the correct response
+
+---
+
+_**Agent (default)**_
+
+You’re right to ask for a full analysis now. I’m going to trace the exact token request path end-to-end (frontend → backend → Deltek), reproduce the failure from terminal, and then apply the precise fix based on real runtime output instead of assumptions.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: Invoke-RestMethod -Uri "http://localhost:8787/api/health" -Method GET</summary>
+
+```bash
+Invoke-RestMethod -Uri "http://localhost:8787/api/health" -Method GET
+```
+
+```
+
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I found the likely root cause in our current implementation: we’re sending many duplicate parameter name variants, and Deltek may be binding the wrong one (or none). I’m going to switch to the exact parameter set/casing from your working Postman call as the primary request, then keep fallback logic secondary.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2">
+<details><summary>Tool use: **run_terminal_command_v2** • Run command: npm run lint; npm run build</summary>
+
+```bash
+npm run lint; npm run build
+```
+
+```
+
+&gt; timesheet-dashboard@1.0.0 lint
+&gt; eslint .
+
+
+&gt; timesheet-dashboard@1.0.0 build
+&gt; vite build
+
+vite v6.4.2 building for production...
+transforming...
+✓ 27 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.89 kB │ gzip:  0.47 kB
+dist/assets/index--1B39bS2.css    2.58 kB │ gzip:  0.97 kB
+dist/assets/index-B6Yl0H4y.js   153.39 kB │ gzip: 49.17 kB
+✓ built in 606ms
+
+```
+</details>
+</tool-use>
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+You were right to ask for a full pass. I analyzed the whole token path and found the most probable real cause:
+
+- Your Postman works with a very specific request shape (`GET /AxleInfo/api/token` + specific key casing).
+- App backend was sending many mixed/duplicate key variants, which can break Deltek model binding and still produce `ClientId should be sent`.
+
+I’ve now corrected that flow to match your working Postman pattern first.
+
+## What I changed
+
+- In `server/index.js` (`/api/access-token`):
+  - **Primary request now exactly matches Postman**:
+    - `GET /AxleInfo/api/token`
+    - params: `username`, `Password`, `grant_type`, `Integrated`, `database`, `Client_Id`, `client_secret`
+  - Added fallback sequence only if primary fails:
+    1. configured token path with canonical payload
+    2. `/AxleInfo/token` POST compatibility
+    3. `/AxleInfo/api/token` GET compatibility
+  - Error response now includes debug metadata:
+    - `endpoint`, `method`, `mode`
+
+- In `src/App.jsx`:
+  - Improved API error display to include backend debug detail:
+    - e.g. `[endpoint=..., method=..., mode=...]`
+
+## Why this should fix your case
+
+Your screenshot proves tenant-specific behavior. So now backend starts with the **exact same endpoint + casing style** as your successful Postman call, instead of trying generic permutations first.
+
+## Validation
+
+- `npm run lint` ✅
+- `npm run build` ✅
+
+## Next step (important)
+
+1. Fully restart dev server: `npm run dev`
+2. Click `Test Connection`
+3. If it still fails, copy the full settings error text (it now includes endpoint/method/mode).  
+   With that single line, I can finalize the exact one-shot request path for your tenant without more trial-and-error.
+
+---
+
+_**User**_
+
+Request URL
+http://localhost:5173/api/access-token
+Request Method
+POST
+Status Code
+400 Bad Request
+Remote Address
+[::1]:5173
+Referrer Policy
+strict-origin-when-cross-origin
+access-control-allow-origin
+*
+connection
+close
+content-length
+84
+content-type
+application/json; charset=utf-8
+date
+Tue, 28 Apr 2026 06:15:36 GMT
+etag
+W/"54-SK7IjIMoqz+1w0eSINRmjiDosKw"
+vary
+Origin
+x-powered-by
+Express
+accept
+*/*
+accept-encoding
+gzip, deflate, br, zstd
+accept-language
+en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7
+connection
+keep-alive
+content-length
+88
+content-type
+application/json
+dnt
+1
+host
+localhost:5173
+origin
+http://localhost:5173
+referer
+http://localhost:5173/
+sec-ch-ua
+"Google Chrome";v="147", "Not.A/Brand";v="8", "Chromium";v="147"
+sec-ch-ua-mobile
+?0
+sec-ch-ua-platform
+"Windows"
+sec-fetch-dest
+empty
+sec-fetch-mode
+cors
+sec-fetch-site
+same-origin
+user-agent
+Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36
+
+
+---
+
+_**Agent (default)**_
+
+Great, this confirms backend is returning structured JSON (`84 bytes`) — so we’re very close. I’ll pull the exact response body and backend runtime output now, then I’ll patch precisely (no more guessing).
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search">
+<details>
+<summary>Tool use: **glob_file_search** • Searched codebase "" • **2** results in **1** directory</summary>
+
+Directory: **C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals** (2 files)
+
+| File |
+|------|
+| `../..\..\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\2.txt` |
+| `../..\..\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\836997.txt` |
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search"><details>
+<summary>Tool use: **glob_file_search**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+---
+
+_**User**_
+
+continue
+
+---
+
+_**Agent (default)**_
+
+Continuing now — I’ll capture the exact `/api/access-token` response body from your running server and use that to apply a final targeted fix.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search">
+<details>
+<summary>Tool use: **glob_file_search** • Searched codebase "" • **1** result in **1** directory</summary>
+
+Directory: **C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals** (1 file)
+
+| File |
+|------|
+| `../..\..\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\1.txt` |
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="search" data-tool-name="glob_file_search"><details>
+<summary>Tool use: **glob_file_search**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+File not found
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\.env</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\1.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\package.json</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+---
+
+_**User**_
+
+i think its a end point error https://axleinfo.deltekfirst.com/AxleInfo/api/token this one is correct end point juct rectify the error and give the access token
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Troubleshooting API error**
+
+It seems there's an error regarding the ClientId, even though I'm sending Client_Id and client_secret. Postman shows a GET request to /AxleInfo/api/token with an x-www-form-urlencoded body, but GET usually ignores the body. It probably sends the data as query parameters instead. The error specifies "ClientId," which might expect that exact naming. Since I’m using canonicalBody with Client_Id, I think I need to match it to what Postman indicates. Let's adjust that!
+**Analyzing API request issues**
+
+I’m digging into why our backend uses clientId from the environment but includes Client_Id with an underscore in query params for GET requests. Maybe Deltek expects "ClientId" instead, but Postman seems to work with Client_Id. There might be a chance that Deltek wants params in the request body even for GET requests, which is unusual. While Postman makes it work, our fetch GET doesn’t send a body, and the spec typically disallows that. Perhaps I should consider using a POST instead.
+**Adjusting API request method**
+
+I'm thinking about switching the backend call to a POST request to /AxleInfo/api/token instead of GET, using form-urlencoded for canonical fields. This might resolve the error. I’ll set the primary call to POST, matching the endpoint exactly. In Postman, even if GET is selected, it might still send a POST, but let’s verify that. I need to update the parameter names to match what they use: Username and Password with specific casing. Afterwards, I’ll create the canonicalBody accordingly and apply the necessary adjustments!</details></think>
+
+_**Agent (default)**_
+
+Good catch — endpoint is correct, but **method + parameter placement** is the problem: Deltek’s `/AxleInfo/api/token` is behaving like it expects the token fields in a **form body**, not as URL query params. I’m switching the primary call to `POST https://axleinfo.deltekfirst.com/AxleInfo/api/token` with the exact Postman field names so it returns the access token.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+---
+
+_**User**_
+
+continue
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Resolving build issues**
+
+I need to address the problem where the lint/build command failed to spawn, so I'll retry that. I also want to make sure the patch was applied correctly, checking the path for any escaping issues. Running shell lint/build is the next step, and I might need to restart the server. However, since the user asked me to continue, I'll go ahead and execute `npm run lint; npm run build`.</details></think>
+
+_**Agent (default)**_
+
+Retrying validation build/lint (previous command aborted). After that, I’ll tell you the exact next clicks to confirm access token generation works with the fixed POST `/AxleInfo/api/token` call.
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Investigating server exit codes**
+
+I’m trying to figure out why the dev server is exiting with code 0. It seems like the Node process might be exiting because fetch isn't defined. But that would normally result in a nonzero exit code. It looks like the server might start and then stop, potentially due to a collision on port 8787, causing an EADDRINUSE error.
+
+I also need to ensure that the canonicalBody now uses "Username" with a capital U instead of "username" and includes "Password" with a capital P, as shown in Postman.
+**Adjusting API request settings**
+
+I need to adjust the canonical body to use "username" in lowercase and "Password" with a capital P, just like in the earlier screenshot. I'll also consider whether the database name should be in lowercase and ensure the Client_Id matches as shown. 
+
+It seems I need to set the primary method to POST instead of GET since Postman uses GET, which is a bit odd when sending a body. However, the backend still shows it's processing a GET request, so a restart might be necessary. Should I patch it to match Postman's method properly?
+**Fixing query parameters for API call**
+
+It seems our previous GET request failed, possibly because the key should be "Client_Id," not "ClientId." The error indicates that "ClientId" needs to be sent in the query string, but the Postman body uses "Client_Id." 
+
+To resolve this, I should try replicating Postman's approach by performing a GET with the query parameters while using "ClientId" without the underscore. It looks like we missed including the "ClientId" in the canonical body for the GET call to the /AxleInfo/api/token endpoint.
+**Updating request parameters**
+
+To resolve the issue, I need to ensure that the canonicalBody includes both "Client_Id" and "ClientId" since we switched to using POST as the primary method. Even though it's a POST request, having both won't hurt. 
+
+I also need to make sure the username key is in lowercase, matching what we have in Postman. Once that's done, I’ll instruct the user to stop and restart the development server on the correct port, 5174, while ignoring the aborted shell commands. Let's patch this up!</details></think>
+
+_**Agent (default)**_
+
+I see exactly why it still fails: your UI error still shows **`method=GET`** to `/AxleInfo/api/token`, which means your running backend didn’t pick up the latest server change (Node server must be restarted; it won’t hot-reload like Vite). Also, for GET-query style, Deltek specifically complains about **`ClientId`** (no underscore), so the canonical request must include that key too. I’m patching the canonical token params now.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\\Users\\sreeh\\Downloads\\DELTECK\\server\\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+### What’s the problem (confirmed from your screenshot)
+
+Your error message says:
+
+- **`ClientId should be sent. [endpoint=/AxleInfo/api/token, method=GET]`**
+
+That tells us 2 important facts:
+
+- **Your running backend is still calling Deltek with `GET`**, not the updated `POST` flow.
+  - Node/Express **does NOT hot-reload** like Vite, so if you don’t fully restart `npm run dev`, the server keeps running old code.
+- For the `GET /AxleInfo/api/token` style, Deltek is specifically validating **`ClientId`** (no underscore).  
+  We were sending `Client_Id` / `client_id` etc., but Deltek’s error is **explicitly** about `ClientId`.
+
+### What I changed (rectify)
+
+I updated the **canonical** token request to include **both**:
+
+- `ClientId` (required by your tenant’s validation)
+- `Client_Id` (what your Postman shows)
+
+And I aligned the username key to match Postman:
+
+- `username` (lowercase), not `Username`
+
+So the canonical payload now includes:
+- `username`
+- `Password`
+- `grant_type=password`
+- `Integrated=N`
+- `database`
+- `ClientId`
+- `Client_Id`
+- `client_secret`
+
+### Why you still see the old error right now
+
+Because the backend currently running is still the old code path (still doing `GET` + missing `ClientId` in canonical). You must restart the backend process.
+
+### Do this now (exact steps)
+
+1. **Stop the dev process completely** (the terminal running `npm run dev`).
+2. Run again:
+
+```powershell
+npm run dev
+```
+
+3. Open the app using the **current Vite port** (your terminal showed it moved to **5174**):
+- `http://localhost:5174/`
+
+4. Go to Settings → **Test Connection** again.
+
+If it still fails, the error line will now include the endpoint/method/mode and we’ll see exactly which fallback it used—then we’ll lock it to the one that succeeds.
+
+---
+
+_**User**_
+
+now skip the /api/employee end point give a togle button for deactive  this end point 
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Considering app edits**
+
+I think I need to edit the app likely. I should probably start by determining if that's true. There's a chance that I might not need a plan after all. Maybe just reading the file is enough for the current app. I’m unsure if I really need to dive deeper or if this is just a minor adjustment. Let’s explore what the best course of action is!</details></think>
+
+_**Agent (default)**_
+
+I’ll add a simple toggle so you can disable the `/api/employees` call and continue using the app without loading employee list from that endpoint. Then I’ll validate the UI still builds cleanly.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Considering toggle implementation**
+
+I need to implement a toggle feature and possibly manual employee or company fields when it's disabled. The user only asked for a way to skip endpoints and suggested a deactivate endpoint. I could add a toggle to skip the loadEmployees, and perhaps remove the selection option. It's important for the app to remain usable, so having manual input for employee or company information could be necessary. Let’s move forward with this plan.</details></think>
+
+_**Agent (default)**_
+
+I’m updating the UI so `/api/employees` can be disabled from Settings, and when it’s off you can enter `employee` and `company` manually instead of loading the list.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\index.css</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The toggle and manual entry path are in place. I’m running lint/build now to make sure the new disabled-endpoint flow is clean.
+
+_**Agent (default)**_
+
+Cancelled
+
+<tool-use data-tool-type="shell" data-tool-name="run_terminal_command_v2"><details>
+<summary>Tool use: **run_terminal_command_v2**</summary>
+
+</details></tool-use>
+
+---
+
+_**User**_
+
+for the last https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?startDate=2026-04-25&endDate=2026-04-30&employee=1724&company=ZT end point use login token
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Updating UI based on user needs**
+
+I think I might need to update the UI banner since employeesEnabled is false. The user specifically mentioned using a login token, and it appears we’re already doing that in `handleFetchTimesheet`. It could be helpful to reference that part of the code. If the user prefers, I could suggest removing the access-token dependency entirely when the employee endpoint is disabled, but they might just want a straightforward answer.</details></think>
+
+_**Agent (default)**_
+
+It is already using the **login token** for that last endpoint.
+
+In `src/App.jsx`, the timesheet request sends:
+
+```287:292:src/App.jsx
+const payload = await apiJson(`/api/timesheet?${query.toString()}`, {
+  headers: { Authorization: `Bearer ${loginToken}` },
+});
+```
+
+And backend forwards that same `Authorization` header to:
+
+```216:221:server/index.js
+const upstreamResponse = await fetch(url.toString(), {
+  method: 'GET',
+  headers: {
+    Authorization: authHeader,
+    Accept: 'application/json, text/plain, */*',
+  },
+});
+```
+
+So the app is already doing:
+
+- `/api/timesheet`
+- with **login token**
+- to `https://axleinfo.deltekfirst.com/AxleInfo/app/personal/GetTimesheetByEmployee?...`
+
+## What your latest error means
+
+The HTML response in your screenshot:
+
+- `Request failed (401): <!DOCTYPE html ...`
+
+means this endpoint is **not accepting the bearer login token as a normal API token response**.  
+It is likely returning the Deltek web login page / unauthorized HTML page.
+
+That usually means one of these:
+
+- the `/app/personal/...` endpoint expects a **web session cookie**, not just bearer token
+- the login token is valid for login/authentication but **not valid for this app page endpoint**
+- the user/session does not have access for that page route
+
+## Correct conclusion
+
+- For `GetTimesheetByEmployee`, your app is **already using login token**
+- The failure is **not** because it used the wrong token in code
+- The failure is because **that Deltek endpoint is behaving like an app/session endpoint, not a clean bearer-token API endpoint**
+
+## Next best step
+
+I can now do one of these:
+
+1. keep current manual employee/company flow and improve the message so it clearly says this endpoint returned Deltek HTML unauthorized page, or  
+2. help you identify the **actual API endpoint** for timesheet data that works with token auth instead of `/app/personal/...`
+
+If you want, I’ll proceed with option 2 and trace the proper token-based timesheet endpoint.
+
+---
+
+_**User**_
+
+why session expired
+
+---
+
+_**Agent (default)**_
+
+`Session expired` means the token you sent to `GET /AxleInfo/api/employee` is not being accepted as a valid active session for that endpoint.
+
+From your screenshot, you sent:
+
+- `GET https://axleinfo.deltekfirst.com/AxleInfo/api/employee`
+- with `Authorization: {{oauth_token}}`
+- response:
+  - `401 Unauthorized`
+  - `{ "Message": "Session expired." }`
+
+## Why this happens
+
+Most likely one of these:
+
+1. **Wrong token type**
+- `/api/employee` is expecting a valid **Bearer access token**
+- if `{{oauth_token}}` is actually the login token, or not prefixed correctly, Deltek rejects it
+
+2. **Missing `Bearer ` prefix**
+- Header must be:
+  - `Authorization: Bearer <access_token>`
+- not just:
+  - `Authorization: <token>`
+
+3. **Token already expired**
+- Access token has limited lifetime
+- if generated earlier and reused later, Deltek returns session/token expired
+
+4. **Tenant/session-style endpoint behavior**
+- In your Deltek environment, some endpoints appear to behave more like session-backed endpoints
+- so even a token may not be enough if Deltek expects a fresh authenticated session context
+
+## Most important point
+
+For `/AxleInfo/api/employee`, use:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+Not the login token, and not raw token without `Bearer`.
+
+## Why your app was failing similarly
+
+This confirms the larger issue we were seeing:
+
+- login token works for login/auth
+- access token generation is separate
+- `/api/employee` rejects invalid/expired/non-bearer token with `Session expired`
+
+## What you should test in Postman
+
+1. Generate a **new access token**
+2. Copy `access_token`
+3. Call:
+   - `GET https://axleinfo.deltekfirst.com/AxleInfo/api/employee`
+4. Header:
+   - `Authorization: Bearer <new_access_token>`
+
+If you want, I can now give you the exact Postman request format for:
+- access token generation
+- employee endpoint
+- timesheet endpoint
+with the correct token to use for each.
+
+_**Agent (default)**_
+
+This confirms the main issue is **not your app code anymore**.
+
+You are now sending:
+
+- `GET https://axleinfo.deltekfirst.com/AxleInfo/api/employee`
+- `Authorization: Bearer {{access_token}}`
+
+and Deltek still returns:
+
+- `401 Unauthorized`
+- `{ "Message": "Session expired." }`
+
+## What that means
+
+Your generated `access_token` is **not valid for `/AxleInfo/api/employee` in this tenant**, or that endpoint is not accepting OAuth token the way we expected.
+
+So the problem is now on the **Deltek side / endpoint behavior**, not in your frontend formatting.
+
+## Most likely explanations
+
+1. **Token endpoint succeeds, but token scope is not valid for employee API**
+- token is real
+- but it is not authorized for `/api/employee`
+
+2. **This endpoint expects a different session/auth mechanism**
+- despite being under `/api/...`, your tenant may still treat it as a session-backed endpoint
+
+3. **API authorization setup lacks permission**
+- client id / secret can create token
+- but that token may not have rights for employee data
+
+4. **Wrong API type / wrong integration configuration in Deltek**
+- token generation works
+- resource authorization fails
+
+## Practical conclusion
+
+At this point:
+
+- `access_token` generation works
+- `Bearer` header is correct
+- `/AxleInfo/api/employee` still says `Session expired`
+
+So **the token is not usable for that endpoint in your environment**.
+
+## What this means for your app
+
+Your app cannot reliably depend on `/api/employee` unless Deltek confirms that endpoint is enabled for your token/client.
+
+That makes your recent change to **disable employee endpoint and enter employee/company manually** the correct fallback.
+
+## Best path forward
+
+Use this working app flow:
+
+1. Generate/store login token
+2. Skip `/api/employee`
+3. Enter:
+   - `employee`
+   - `company`
+   - `startDate`
+   - `endDate`
+4. Call timesheet endpoint with login token
+
+That is currently the safest usable flow based on your tenant behavior.
+
+## Important remaining warning
+
+Your last endpoint `/AxleInfo/app/personal/GetTimesheetByEmployee` may still fail if it expects browser session cookies instead of bearer token. If that happens, then the real fix is to discover the proper Deltek API endpoint for timesheet data, not the `/app/personal/...` page endpoint.
+
+If you want, I can now give you the **final corrected workflow for your application** based only on what actually works in your environment, without depending on `/api/employee`.
+
+---
+
+_**User**_
+
+for take access token host and path are in env just rectify the iussuye
+
+---
+
+_**Agent (default)**_
+
+I’m simplifying the access-token flow to use only the host and token path from `.env`, with one canonical request shape, so there’s no hardcoded endpoint confusion or fallback mismatch anymore.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\.env</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Simplifying server edits**
+
+I need to make edits to the server so that it only uses the environment host and path. That should simplify things for better usability. I also have to mention that a restart will be necessary after these changes. It seems like I should apply the patch to ensure everything works smoothly after the modifications. Just a few updates can really make a difference!</details></think>
+
+_**Agent (default)**_
+
+I found the confusion in code: `/api/access-token` still mixes hardcoded fallback paths with env-based paths. I’m removing that complexity so access token generation uses only `DELTEK_HOST + DELTEK_TOKEN_PATH` from `.env`.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The backend is now rectified to use only `.env` host/path for access token generation. You’ll need to fully restart the Node server for this to take effect.Rectified `access-token` flow to use only the `.env` values:
+
+- `DELTEK_HOST`
+- `DELTEK_TOKEN_PATH`
+
+### What I changed
+
+In `server/index.js`, `/api/access-token` now does exactly this:
+
+- builds token URL as:
+  - `DELTEK_HOST + DELTEK_TOKEN_PATH`
+- sends a single `POST` request
+- sends form-urlencoded body with:
+  - `username`
+  - `Password`
+  - `grant_type=password`
+  - `Integrated=N`
+  - `database`
+  - `ClientId`
+  - `Client_Id`
+  - `client_secret`
+
+I removed the extra fallback endpoint confusion from the access-token flow, so it now respects your env path directly.
+
+### Important
+
+You must fully restart the backend, because Node server does not hot-reload:
+
+```powershell
+npm run dev
+```
+
+Then test again.
+
+### Current env being used
+
+```env
+DELTEK_HOST=https://axleinfo.deltekfirst.com
+DELTEK_TOKEN_PATH=/AxleInfo/api/token
+```
+
+So backend now calls:
+
+```text
+https://axleinfo.deltekfirst.com/AxleInfo/api/token
+```
+
+which is exactly what you asked for.
+
+If it still fails after restart, the error message will now reflect the env-based endpoint only, which makes the remaining issue much easier to isolate.
+
+---
+
+_**User**_
+
+it does not give error and doesn't give access token also rectify the error
+
+---
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Investigating file issues**
+
+I need to inspect the current files to see if there's a bug that's not surfacing. I'll read through the app and consider toggling a bypass. It looks like I need to provide an update, but there might be an error if the payload has no token. Maybe the endpoint could be returning something unexpected. I'll also check the server route and the app logic to ensure everything is functioning correctly.</details></think>
+
+_**Agent (default)**_
+
+I’m checking the current frontend/backend flow now to find why the access-token request is silently succeeding without actually storing a token, then I’ll patch the exact failure path so it surfaces clearly and stores the token when present.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\server\index.js</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: C:\Users\sreeh\.cursor\projects\c-Users-sreeh-Downloads-DELTECK\terminals\1.txt</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<think><details><summary>Thought Process</summary>
+**Patch Suggestions for App**
+
+I’m considering whether the banner should focus solely on the login token, particularly since the user is asking about the access token that wasn’t provided. I think we might need to fix that. I wonder if there's an issue with the server exiting due to concurrency, although that's probably not necessary to address right now. I should think about modifying the token panel to show the access token, even if employees are disabled.</details></think>
+
+_**Agent (default)**_
+
+I found one real app-side reason access token can stay empty without an error: when the employee endpoint toggle is off, the current UI skips the access-token request entirely. I’m changing that so the app still generates and stores the access token, while only disabling the `/api/employees` call itself.
+
+_**Agent (default)**_
+
+Failed to find context:
+      if (employeesEnabled) {
+        const accessPayload = await apiJson('/api/access-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sanitized),
+        });
+        const newAccessToken = extractToken(accessPayload);
+        if (!newAccessToken) {
+          throw new Error('Access token not returned.');
+        }
+
+        setAccessToken(newAccessToken);
+        sessionStorage.setItem('deltek_access_token', newAccessToken);
+        await loadEmployees(newAccessToken);
+      } else {
+        setAccessToken('');
+        sessionStorage.removeItem('deltek_access_token');
+      }
+      setSettingsOpen(false);
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The patch missed the current code block, so I’m re-reading the exact section and applying the fix against the live contents.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2">
+<details><summary>Tool use: **read_file_v2** • Read file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="read" data-tool-name="read_file_v2"><details>
+<summary>Tool use: **read_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2">
+
+<details><summary>Tool use: **edit_file_v2** • Edit file: c:\Users\sreeh\Downloads\DELTECK\src\App.jsx</summary>
+
+</details>
+
+</tool-use>
+
+<tool-use data-tool-type="write" data-tool-name="edit_file_v2"><details>
+<summary>Tool use: **edit_file_v2**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+The silent empty-token path is fixed: access token will now always be requested and stored, even when `/api/employees` is disabled. I’m checking lints on the touched file now.
+
+_**Agent (default)**_
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints">
+<details>
+<summary>Tool use: **read_lints**</summary>
+
+
+Parameters:
+
+```json
+{
+  "paths": [
+    "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx"
+  ]
+}
+```
+Result:
+
+```json
+{
+  "linterErrorsByFile": [
+    {
+      "relativeWorkspacePath": "c:\\Users\\sreeh\\Downloads\\DELTECK\\src\\App.jsx"
+    }
+  ]
+}
+```
+Status: **completed**
+
+
+</details>
+</tool-use>
+
+<tool-use data-tool-type="unknown" data-tool-name="read_lints"><details>
+<summary>Tool use: **read_lints**</summary>
+
+</details></tool-use>
+
+_**Agent (default)**_
+
+I found and fixed the app-side bug.
+
+When you disabled `/api/employees`, the current `handleTestConnection()` logic was also skipping `/api/access-token`, so the access token stayed empty without showing a real upstream failure. That’s why it looked like “no error and no token”.
+
+### Rectified
+
+In `src/App.jsx`:
+
+- the app now **always calls** `/api/access-token`
+- it **always stores** the returned access token in `sessionStorage`
+- the employee toggle now only disables the `/api/employees` fetch, not token generation
+
+So the flow is now:
+
+1. generate login token
+2. generate access token
+3. if employee endpoint is enabled, load employees
+4. if employee endpoint is disabled, keep the access token and skip only the employee list call
+
+I also updated the banner so it doesn’t incorrectly say you’re disconnected just because employee loading is disabled.
+
+### What to do now
+
+1. Restart the app server
+2. Open Settings
+3. Keep employee endpoint toggle off if you want
+4. Click `Test Connection`
+
+Now the `Access token` field should populate even when `/api/employees` is disabled.
+
+If it still stays empty after this, then the remaining issue is upstream token response content, not the UI flow. In that case, send the exact Settings error text after retry and I’ll fix the backend parsing path next.
+
+---
+
+_**User**_
+
+its not working use the @.env (2-5) for get access token
+
+_**User**_
+
+its not working use the 
+.env (2-5)
+ for get access token

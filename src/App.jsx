@@ -1,463 +1,695 @@
-import { useState, useCallback } from 'react';
-import StatCard from './components/StatCard.jsx';
-import RecordCard from './components/RecordCard.jsx';
-import TimesheetTable from './components/TimesheetTable.jsx';
-import SettingsModal from './components/SettingsModal.jsx';
-import {
-  fetchFullTimesheet, buildDayCalendar, generateMockData,
-  getSettings, getAccessToken,
-} from './services/api.js';
-import EmployeeSelect from './components/EmployeeSelect.jsx';
-import { saveEmployee, addRecentSearch } from './services/employeeService.js';
-import FlowCard from './components/FlowCard.jsx';
-import RawViewer from './components/RawViewer.jsx';
-import ScoreRing from './components/ScoreRing.jsx';
-import Toast from './components/Toast.jsx';
-import { FLOW_STEPS } from './constants/flowSteps.js';
-import { exportCSV } from './utils/exportCSV.js';
+import { useEffect, useMemo, useState } from 'react';
+import EmployeeSelect from './components/EmployeeSelect';
+import { saveEmployee } from './services/employeeService';
 
-// ─── Main App ─────────────────────────────────────────────────────────────────
-export default function App() {
-  const [employeeId, setEmployeeId] = useState('');
-  const [employeeName, setEmployeeName] = useState('');
-  const [fromDate,   setFromDate]   = useState('');
-  const [toDate,     setToDate]     = useState('');
-
-  const [loading,   setLoading]   = useState(false);
-  const [flowSteps, setFlowSteps] = useState({});
-  const [error,     setError]     = useState(null);
-
-  const [result, setResult] = useState(null);
-  const [days,   setDays]   = useState([]);
-
-  const [viewMode, setViewMode] = useState('cards');
-  const [searchQ,  setSearchQ]  = useState('');
-  const [page,     setPage]     = useState(1);
-  const ITEMS_PER_PAGE = 7;
-
-  const [showSettings, setShowSettings] = useState(false);
-  const [toasts,       setToasts]       = useState([]);
-  const [authPassword, setAuthPassword] = useState('');
-
-  const settings       = getSettings();
-  const hasCredentials = !!(settings.username);
-  const hasToken       = !!getAccessToken();
-
-  function addToast(type, msg) {
-    const id = Date.now();
-    setToasts(t => [...t, { id, type, msg }]);
+// Helper to ensure we only use the short 2-letter company code
+function getShortCompanyCode(raw) {
+  const code = String(raw.EmployeeCompany || raw.Company || raw.company || '').trim();
+  // If the code is long (contains dashes), take only the first part
+  if (code.includes('-')) {
+    return code.split('-')[0].toUpperCase();
   }
-  function removeToast(id) { setToasts(t => t.filter(x => x.id !== id)); }
+  return code.toUpperCase();
+}
 
-  const handleStepUpdate = useCallback((step, status) => {
-    setFlowSteps(prev => ({ ...prev, [step]: status }));
-  }, []);
+function normalizeEmployee(raw) {
+  const companyCode = getShortCompanyCode(raw);
+  
+  return {
+    employeeId: String(raw.Employee || raw.employeeId || raw.ID || raw.id || raw.EmployeeID || '').trim(),
+    company: companyCode,
+    name: String(
+      raw.EmployeeName ||
+      raw.Name ||
+      raw.name ||
+      raw.DisplayName ||
+      [raw.FirstName, raw.LastName].filter(Boolean).join(' ') ||
+      ''
+    ).trim(),
+  };
+}
 
-  async function handleFetch() {
-    if (!employeeId.trim()) { addToast('error', 'Please enter an Employee ID.'); return; }
-    const s = getSettings();
-    if (!s.username && !getAccessToken()) {
-      setShowSettings(true);
-      addToast('warning', 'Please enter your Deltek credentials first.');
-      return;
+function extractEmployees(payload) {
+  const rows = Array.isArray(payload) ? payload : payload?.Data || payload?.value || payload?.items || [];
+  return rows
+    .map(normalizeEmployee)
+    .filter((row) => row.employeeId) // Only require ID; Name/Company might be optional in some Deltek setups
+    .sort((a, b) => (a.name || a.employeeId).localeCompare(b.name || b.employeeId));
+}
+
+// Build the list of active day-columns from a timesheet period
+function getActiveDays(startDateStr, endDateStr) {
+  if (!startDateStr) return [];
+  const start = new Date(startDateStr);
+  const end = endDateStr ? new Date(endDateStr) : new Date(startDateStr);
+  if (isNaN(start.getTime())) return [];
+  const days = [];
+  const cur = new Date(start);
+  while (cur <= end) {
+    days.push(cur.toISOString().slice(0, 10));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return days;
+}
+
+// Build project-level rows (one per TimesheetRow) with per-day hours
+function buildTimesheetRows(rawPayload) {
+  const payload = Array.isArray(rawPayload) ? rawPayload[0] : rawPayload;
+  if (!payload) return { rows: [], days: [] };
+
+  const timesheetRows = Array.isArray(payload.TimesheetRows)
+    ? payload.TimesheetRows
+    : Array.isArray(payload.Rows)
+    ? payload.Rows
+    : [];
+
+  // Use first row's StartDate/EndDate for the period (all rows share the same period)
+  const periodStart = payload.StartDate ||
+    (timesheetRows[0] && timesheetRows[0].StartDate) || '';
+  const periodEnd = payload.EndDate ||
+    (timesheetRows[0] && timesheetRows[0].EndDate) || '';
+
+  const days = getActiveDays(periodStart, periodEnd);
+
+  const rows = timesheetRows.map((row, idx) => {
+    const startDate = new Date(row.StartDate || periodStart);
+    const dailyHours = {};
+    let rowTotal = 0;
+    for (let d = 1; d <= 31; d++) {
+      const total = Number(row[`T_day${d}`] || 0);
+      if (total === 0) continue;
+      // Calculate the actual date for this column
+      const dateObj = new Date(startDate);
+      dateObj.setDate(startDate.getDate() + (d - 1));
+      const dateStr = dateObj.toISOString().slice(0, 10);
+      dailyHours[dateStr] = {
+        regular: Number(row[`R_day${d}`] || 0),
+        overtime: Number(row[`O_day${d}`] || 0),
+        special: Number(row[`S_day${d}`] || 0),
+        total,
+      };
+      rowTotal += total;
+    }
+    return {
+      id: `row-${idx}`,
+      projectCode: (row.WBS1 || '').trim(),
+      projectName: (row.WBS1Name || '').trim(),
+      category: (row.Category || '').trim(),
+      laborCode: (row.LaborCode || row.LCName || '').trim(),
+      company: row.EmployeeCompany || payload.Company || '',
+      lineStatus: row.LineApprovalStatus || '',
+      rowTotal,
+      dailyHours,
+    };
+  });
+
+  return { rows, days, periodStart, periodEnd, payload };
+}
+
+function extractToken(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const direct = payload.token || payload.Token || payload.access_token || payload.AccessToken;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim();
+  for (const value of Object.values(payload)) {
+    if (value && typeof value === 'object') {
+      const nested = extractToken(value);
+      if (nested) return nested;
+    }
+  }
+  return '';
+}
+
+function maskToken(value, show) {
+  if (!value) return '(empty)';
+  if (show) return value;
+  return `${value.slice(0, 6)}...${value.slice(-4)}`;
+}
+
+function sanitizeSettings(settings) {
+  return {
+    username: String(settings.username || '').trim(),
+    password: String(settings.password || '').trim(),
+    database: String(settings.database || '').trim(),
+  };
+}
+
+async function apiJson(url, options = {}) {
+  const response = await fetch(url, { ...options, cache: 'no-store' });
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      if (!response.ok) {
+        throw new Error(`Request failed (${response.status}): ${text.slice(0, 180)}`);
+      }
+      throw new Error(`Invalid JSON response from ${url}`);
+    }
+  }
+  if (!response.ok) {
+    const detail = payload?.endpoint
+      ? ` [endpoint=${payload.endpoint}, method=${payload.method || '-'}, mode=${payload.mode || '-'}]`
+      : '';
+    throw new Error((payload?.error || payload?.Message || `Request failed (${response.status})`) + detail);
+  }
+  return payload;
+}
+
+export default function App() {
+  const [loginToken, setLoginToken] = useState(() => sessionStorage.getItem('deltek_login_token') || '');
+  const [accessToken, setAccessToken] = useState(() => sessionStorage.getItem('deltek_access_token') || '');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showLoginToken, setShowLoginToken] = useState(false);
+  const [showAccessToken, setShowAccessToken] = useState(false);
+  const [employeesEnabled, setEmployeesEnabled] = useState(() => localStorage.getItem('deltek_employees_enabled') !== 'false');
+  const [settings, setSettings] = useState(() => ({
+    username: localStorage.getItem('deltek_username') || '',
+    password: '',
+    database: localStorage.getItem('deltek_database') || '',
+  }));
+  const [employees, setEmployees] = useState([]);
+  const [selectedEmployee, setSelectedEmployee] = useState('');
+  const [manualEmployeeId, setManualEmployeeId] = useState(() => localStorage.getItem('deltek_manual_employee_id') || '');
+  const [manualCompany, setManualCompany] = useState(() => localStorage.getItem('deltek_manual_company') || '');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [timesheet, setTimesheet] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [error, setError] = useState('');
+
+  const selectedEmployeeObj = useMemo(
+    () => employees.find((employee) => `${employee.employeeId}::${employee.company}` === selectedEmployee),
+    [employees, selectedEmployee]
+  );
+
+  const effectiveEmployee = useMemo(() => {
+    if (!employeesEnabled) {
+      return {
+        employeeId: manualEmployeeId.trim(),
+        company: manualCompany.trim(),
+        name: manualEmployeeId.trim(),
+      };
     }
 
-    setLoading(true); setError(null); setResult(null); setDays([]);
-    setFlowSteps({}); setPage(1);
+    // Try to find in current state
+    if (selectedEmployeeObj) return selectedEmployeeObj;
 
+    // If not in state (e.g. refresh), parse from the selectedEmployee string "id::company"
+    if (selectedEmployee && selectedEmployee.includes('::')) {
+      const [id, company] = selectedEmployee.split('::');
+      return { employeeId: id, company: company, name: id };
+    }
+
+    // Final fallback: use the raw value as the ID (e.g. if just typed manually)
+    if (selectedEmployee) {
+      return { employeeId: selectedEmployee, company: '', name: selectedEmployee };
+    }
+
+    return null;
+  }, [employeesEnabled, selectedEmployeeObj, selectedEmployee, manualEmployeeId, manualCompany]);
+
+  async function loadEmployees(currentAccessToken) {
+    if (!currentAccessToken) {
+      setError('No access token found. Please reconnect from Settings.');
+      return;
+    }
+    setLoading(true);
+    setError('');
     try {
-      const data = await fetchFullTimesheet(
-        { employeeId: employeeId.trim(), fromDate, toDate },
-        { ...getSettings(), password: authPassword },
-        handleStepUpdate
-      );
-      setResult(data);
-      setDays(buildDayCalendar(data.entries, fromDate, toDate));
-
-      if (data.entries.length === 0) {
-        addToast('info', `✓ Connected — No entries found for employee ${employeeId} in this range.`);
-      } else {
-        addToast('success', `Loaded ${data.entries.length} entries across ${data.batches.length} batch(es).`);
-      }
+      const payload = await apiJson('/api/employees', {
+        headers: { Authorization: `Bearer ${currentAccessToken}` },
+      });
+      const list = extractEmployees(payload);
       
-      // Save successful queries to employee db and recent cache
-      const finalId = data.employee?.Employee || employeeId.trim();
-      if (finalId) {
-        saveEmployee(finalId, employeeName || finalId);
-        addRecentSearch(finalId);
+      // Save to local database for searchability
+      list.forEach(emp => {
+        saveEmployee(emp.employeeId, emp.name, emp.company);
+      });
+
+      setEmployees(list);
+      if (list.length && !selectedEmployee) {
+        setSelectedEmployee(`${list[0].employeeId}::${list[0].company}`);
       }
-    } catch (e) {
-      setError(e.message);
-      addToast('error', e.message);
-      if (e.message.toLowerCase().includes('credential') || e.message.toLowerCase().includes('auth')) {
-        setTimeout(() => setShowSettings(true), 800);
-      }
+    } catch (err) {
+      setError(`Failed to fetch employees: ${err.message}`);
     } finally {
       setLoading(false);
     }
   }
 
-  function handleDemoData() {
-    const empId = employeeId || '000000002';
-    const today = new Date();
-    const fourteenDaysAgo = new Date(today.getTime() - 14 * 86400000);
-    const df = fourteenDaysAgo.toISOString().slice(0, 10);
-    const dt = today.toISOString().slice(0, 10);
-    setEmployeeId(empId);
-    setFromDate(df);
-    setToDate(dt);
-    const data = generateMockData(empId, df, dt);
-    setResult(data);
-    setDays(buildDayCalendar(data.entries, df, dt));
-    setError(null);
-    setSearchQ('');
-    setPage(1);
-    setViewMode('cards');
-    setFlowSteps({ auth: 'done', landing: 'done', master: 'done', detail: 'done' });
-    addToast('info', '🎯 Demo data loaded for current dates — all 4 steps simulated.');
+  async function handleTestConnection(event) {
+    event.preventDefault();
+    setSettingsError('');
+    setError('');
+    const sanitized = sanitizeSettings(settings);
+    const missing = ['username', 'password', 'database'].filter((field) => !sanitized[field]);
+    if (missing.length) {
+      setSettingsError(`Missing required fields: ${missing.join(', ')}`);
+      return;
+    }
+    setLoading(true);
+    try {
+      const loginPayload = await apiJson('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sanitized),
+      });
+
+      const newLoginToken = extractToken(loginPayload);
+      if (!newLoginToken) {
+        throw new Error('Login token not returned.');
+      }
+
+      setLoginToken(newLoginToken);
+      sessionStorage.setItem('deltek_login_token', newLoginToken);
+      localStorage.setItem('deltek_username', sanitized.username);
+      localStorage.setItem('deltek_database', sanitized.database);
+
+      const accessPayload = await apiJson('/api/access-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sanitized),
+      });
+      const newAccessToken = extractToken(accessPayload);
+      if (!newAccessToken) {
+        throw new Error('Access token not returned.');
+      }
+
+      setAccessToken(newAccessToken);
+      sessionStorage.setItem('deltek_access_token', newAccessToken);
+
+      if (employeesEnabled) {
+        await loadEmployees(newAccessToken);
+      }
+      setSettingsOpen(false);
+    } catch (err) {
+      setSettingsError(err.message);
+    } finally {
+      setLoading(false);
+    }
   }
 
+  async function handleFetchTimesheet(event) {
+    event.preventDefault();
+    setError('');
+    setTimesheet(null);
+    setRows([]);
 
-  // Filtered + paged
-  const filteredDays = days.filter(d => {
-    if (!searchQ) return true;
-    const q = searchQ.toLowerCase();
-    return (
-      d.date.toLocaleDateString().toLowerCase().includes(q) ||
-      d.status.includes(q) ||
-      d.entries.some(e =>
-        (e.WBS1Name || '').toLowerCase().includes(q) ||
-        (e.ClientName || '').toLowerCase().includes(q) ||
-        (e.WBS1 || '').toLowerCase().includes(q) ||
-        (e.Batch || '').toLowerCase().includes(q)
-      )
-    );
-  });
+    if (!loginToken) {
+      setError('No login token found. Please reconnect from Settings.');
+      setSettingsOpen(true);
+      return;
+    }
+    if (!effectiveEmployee?.employeeId) {
+      setError(employeesEnabled ? 'Please select an employee from the search results.' : 'Please enter employee ID.');
+      return;
+    }
+    if (!startDate || !endDate) {
+      setError('Please select start and end dates.');
+      return;
+    }
+    if (new Date(startDate) > new Date(endDate)) {
+      setError('Start date cannot be after end date.');
+      return;
+    }
 
-  const totalPages = Math.ceil(filteredDays.length / ITEMS_PER_PAGE);
-  const pagedDays  = filteredDays.slice((page - 1) * ITEMS_PER_PAGE, page * ITEMS_PER_PAGE);
-  const { summary } = result || {};
+    setLoading(true);
+    try {
+      const query = new URLSearchParams({
+        startDate,
+        endDate,
+        employee: effectiveEmployee.employeeId,
+        company: effectiveEmployee.company, // Use the code directly (e.g. ZT)
+      });
+      const payload = await apiJson(`/api/timesheet?${query.toString()}`, {
+        method: 'GET',
+        headers: { Token: loginToken },
+      });
+      setTimesheet(payload);
+      setRows(buildTimesheetRows(payload));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleClearSession() {
+    sessionStorage.removeItem('deltek_login_token');
+    sessionStorage.removeItem('deltek_access_token');
+    setLoginToken('');
+    setAccessToken('');
+    setEmployees([]);
+    setSelectedEmployee('');
+    setTimesheet(null);
+    setRows([]);
+    setSettings((prev) => ({ ...prev, password: '' }));
+    setError('');
+    setSettingsError('');
+  }
+
+  useEffect(() => {
+    if (!employeesEnabled || !accessToken) return;
+    // loadEmployees(accessToken).catch((err) => setError(err.message));
+  }, [accessToken, employeesEnabled]);
 
   return (
-    <div className="app-shell">
-
-      {/* ── Navbar ── */}
-      <nav className="navbar">
-        <div className="navbar-brand">
-          <div className="navbar-logo">⏱</div>
+    <div className="page">
+      <div className="card">
+        <div className="header-row">
           <div>
-            <div className="navbar-title">Timesheet Pro</div>
-            <div className="navbar-subtitle">Deltek Vantagepoint · REST API · 4-Step Flow</div>
+            <h1>Employee Timesheet Dashboard</h1>
+            <p className="muted">
+              Access token is used for employees. Login token is used for timesheet fetch.
+            </p>
           </div>
-        </div>
-        <div className="navbar-actions">
-          {hasToken
-            ? <div className="nav-badge"><span className="nav-dot" />Token Active</div>
-            : hasCredentials
-              ? <div className="nav-badge" style={{ borderColor: 'rgba(245,158,11,0.3)', color: '#f59e0b' }}>🔐 Credentials Set</div>
-              : <div className="nav-badge" style={{ borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }}>Not Connected</div>
-          }
-          <button id="open-settings-btn" className="settings-btn" title="API Settings" onClick={() => setShowSettings(true)}>⚙️</button>
-        </div>
-      </nav>
-
-      <div className="app-content">
-
-        {/* ── Page Header ── */}
-        <div className="page-header">
-          <div className="page-header-inner">
-            <div>
-              <h1 className="page-title">Timesheet <span>Dashboard</span></h1>
-              <p className="page-subtitle">4-step REST API flow: Authenticate → Batches → Master → Detail</p>
-            </div>
-            <button className="icon-btn" onClick={handleDemoData} style={{ alignSelf: 'flex-end' }}>
-              🎯 Load Demo Data
+          <div className="actions">
+            <button 
+              type="button" 
+              className="secondary" 
+              disabled={loading}
+              onClick={() => loadEmployees(accessToken)}
+            >
+              {loading ? 'Fetching...' : 'Fetch Employees'}
             </button>
+            <button type="button" className="secondary" onClick={() => setSettingsOpen(true)}>Settings</button>
+            <button type="button" className="secondary" onClick={handleClearSession}>Clear Session</button>
           </div>
         </div>
 
-        <div className="main-container">
+        {(!loginToken || (employeesEnabled && !accessToken)) && (
+          <p className="banner">
+            Not connected. Open Settings and click Test Connection to generate tokens.
+          </p>
+        )}
 
-          {/* ── API Flow Visualizer ── */}
-          <div style={{
-            background: 'rgba(255,255,255,0.02)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: 16, padding: '20px 24px', marginBottom: 24,
-          }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: 14 }}>
-              🔄 API Request Flow
-            </div>
-            <div style={{ display: 'flex', alignItems: 'stretch', gap: 0, overflowX: 'auto' }}>
-              {FLOW_STEPS.map((step, i) => (
-                <FlowCard
-                  key={step.key}
-                  step={step}
-                  status={flowSteps[step.key]}
-                  batchCount={step.key === 'landing' && flowSteps[step.key] === 'done' ? result?.batches?.length : undefined}
-                  isLast={i === FLOW_STEPS.length - 1}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* ── Query Panel ── */}
-          <div className="query-panel">
-            <div className="query-panel-title">🔎 Query Parameters</div>
-            <div className="query-fields">
-              <div className="field-group">
-                <label className="field-label" htmlFor="employee-id">Employee</label>
-                <EmployeeSelect 
-                  value={employeeId} 
-                  onChange={setEmployeeId} 
-                  onSelectName={setEmployeeName} 
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="from-date">From Date</label>
-                <div className="field-input-wrapper">
-                  <span className="field-icon">📅</span>
-                  <input id="from-date" className="field-input" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} />
-                </div>
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="to-date">To Date</label>
-                <div className="field-input-wrapper">
-                  <span className="field-icon">📅</span>
-                  <input id="to-date" className="field-input" type="date" value={toDate} onChange={e => setToDate(e.target.value)} />
-                </div>
-              </div>
-              <button
-                id="fetch-timesheet-btn"
-                className="fetch-btn"
-                onClick={handleFetch}
-                disabled={loading}
-              >
-                {loading
-                  ? <><div className="spinner" style={{ width: 16, height: 16, borderWidth: 2 }} />Fetching…</>
-                  : <>🔍 Fetch Timesheet</>
-                }
-              </button>
-            </div>
-
-            {/* Credentials prompt */}
-            {!hasCredentials && !hasToken && (
-              <div style={{
-                marginTop: 12, display: 'flex', alignItems: 'center', gap: 12,
-                padding: '10px 14px',
-                background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.2)',
-                borderRadius: 10,
-              }}>
-                <span style={{ fontSize: 20 }}>🔐</span>
-                <div style={{ flex: 1, fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Enter your Deltek REST API credentials to fetch live data.
-                </div>
-                <button className="fetch-btn" onClick={() => setShowSettings(true)} style={{ padding: '8px 16px', fontSize: 12 }}>
-                  Enter Credentials
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* ── Error Banner ── */}
-          {error && (
-            <div className="error-banner">
-              <span className="error-banner-icon">⚠️</span>
-              <div>
-                <div className="error-banner-title">Error</div>
-                <div className="error-banner-msg">{error}</div>
-                {(error.toLowerCase().includes('auth') || error.toLowerCase().includes('credential')) && (
-                  <button className="btn btn-ghost" style={{ marginTop: 8, fontSize: 12, padding: '6px 12px' }} onClick={() => setShowSettings(true)}>
-                    🔑 Open Settings
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ── Loading Overlay ── */}
-          {loading && (
-            <div className="loading-overlay">
-              <div className="spinner" />
-              <div className="loading-text">Running 4-step REST API flow…</div>
-              <div className="loading-steps">
-                {FLOW_STEPS.map(step => (
-                  <div key={step.key} className={`loading-step ${flowSteps[step.key] || ''}`}>
-                    {flowSteps[step.key] === 'done'  ? '✓' :
-                     flowSteps[step.key] === 'active' ? '⟳' :
-                     flowSteps[step.key] === 'error'  ? '✗' : '○'}
-                    {' '}{step.step}. {step.label}
-                    <code style={{ fontSize: 10, marginLeft: 6, opacity: 0.7 }}>{step.method} {step.path}</code>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* ── Results ── */}
-          {!loading && result && (
+        <form onSubmit={handleFetchTimesheet} className="form filters">
+          {employeesEnabled ? (
+            <label style={{ flex: 2 }}>
+              Search Employee
+              <EmployeeSelect 
+                value={(selectedEmployee || '').split('::')[0]} 
+                onChange={(id) => {
+                  // Check current state first, then local DB
+                  const emp = employees.find(e => e.employeeId === id) || 
+                              JSON.parse(localStorage.getItem('deltek_employees_db') || '[]').find(e => e.id === id);
+                  
+                  if (emp) {
+                    const company = emp.company || emp.Company || '';
+                    setSelectedEmployee(`${emp.employeeId || emp.id}::${company}`);
+                  } else {
+                    setSelectedEmployee(id);
+                  }
+                }} 
+              />
+            </label>
+          ) : (
             <>
-              {/* Batch Summary Bar */}
-              {result.batches?.length > 0 && (
-                <div style={{
-                  display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20,
-                  padding: '14px 18px',
-                  background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)',
-                  borderRadius: 12, alignItems: 'center',
-                }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#10b981', marginRight: 4 }}>
-                    📦 {result.batches.length} Batch{result.batches.length !== 1 ? 'es' : ''} Loaded:
-                  </span>
-                  {result.batches.slice(0, 8).map((b, i) => (
-                    <span key={i} style={{
-                      fontSize: 11, padding: '3px 10px',
-                      background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)',
-                      borderRadius: 20, color: '#10b981', fontFamily: 'monospace',
-                    }}>
-                      {b.Batch || b.BatchID || `Batch ${i + 1}`}
-                    </span>
-                  ))}
-                  {result.batches.length > 8 && (
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>+{result.batches.length - 8} more</span>
-                  )}
-                  {result.rawMaster && (
-                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--text-muted)' }}>
-                      Employee: <strong style={{ color: 'var(--text-secondary)' }}>{result.rawMaster.Employee}</strong>
-                      {' · '}Status: <strong style={{ color: result.rawMaster.Posted === 'Y' ? '#10b981' : '#f59e0b' }}>
-                        {result.rawMaster.Posted === 'Y' ? 'Posted' : 'Unposted'}
-                      </strong>
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Score Ring */}
-              <ScoreRing pct={summary.attendancePct} filled={summary.filledDays} total={summary.totalDays} />
-
-              {/* Stats */}
-              <div className="stats-grid">
-                <StatCard icon="📅" label="Business Days" color="indigo"
-                  value={summary.totalDays ?? '—'}
-                  meta={fromDate && toDate ? `${fromDate} → ${toDate}` : 'All available data'}
-                  progress={summary.totalDays} progressMax={summary.totalDays} />
-                <StatCard icon="✅" label="Filled Days" color="green"
-                  value={summary.filledDays ?? '—'}
-                  meta={`${summary.totalHours?.toFixed(1) ?? 0} total hours`}
-                  progress={summary.filledDays} progressMax={summary.totalDays} />
-                <StatCard icon="❌" label="Missing Days" color="red"
-                  value={summary.missingDays ?? '—'}
-                  meta="Weekdays with no entries"
-                  progress={summary.missingDays} progressMax={summary.totalDays} />
-                <StatCard icon="⏱" label="Total Hours" color="amber"
-                  value={summary.totalHours?.toFixed(1) ?? '—'}
-                  meta={`Avg ${summary.filledDays ? (summary.totalHours / summary.filledDays).toFixed(1) : '0'} hrs/day`}
-                  progress={summary.attendancePct} progressMax={100} />
-              </div>
-
-              {/* Toolbar */}
-              <div className="toolbar">
-                <div className="toolbar-left">
-                  <div className="section-header" style={{ marginBottom: 0 }}>
-                    <h2 className="section-title">Timesheet Records</h2>
-                    <p className="section-desc">{filteredDays.length} days · {result.entries.length} entries</p>
-                  </div>
-                </div>
-                <div className="toolbar-right">
-                  <div className="view-toggle">
-                    <button id="view-cards-btn" className={`view-toggle-btn ${viewMode === 'cards' ? 'active' : ''}`} onClick={() => setViewMode('cards')}>≡ Cards</button>
-                    <button id="view-table-btn" className={`view-toggle-btn ${viewMode === 'table' ? 'active' : ''}`} onClick={() => setViewMode('table')}>⊞ Table</button>
-                  </div>
-                  <div className="search-wrapper">
-                    <span className="search-icon">🔍</span>
-                    <input
-                      id="records-search"
-                      className="search-input"
-                      type="text"
-                      placeholder="Search project, batch, client…"
-                      value={searchQ}
-                      onChange={e => { setSearchQ(e.target.value); setPage(1); }}
-                    />
-                  </div>
-                  <button id="export-csv-btn" className="icon-btn" onClick={() => { exportCSV(days); addToast('success', 'CSV exported!'); }}>
-                    ⬆ Export
-                  </button>
-                </div>
-              </div>
-
-              {/* Records / Table */}
-              {filteredDays.length === 0 ? (
-                <div className="empty-state">
-                  <div className="empty-icon">📭</div>
-                  <p className="empty-title">No records found</p>
-                  <p className="empty-desc">
-                    Connected successfully but no timesheet entries were found for this employee and date range.
-                    Try broadening the date range or verifying the Employee ID.
-                  </p>
-                </div>
-              ) : viewMode === 'cards' ? (
-                <>
-                  <div className="records-list">
-                    {pagedDays.map(day => <RecordCard key={day.date.toISOString()} day={day} />)}
-                  </div>
-                  {totalPages > 1 && (
-                    <div className="pagination" style={{ marginTop: 16 }}>
-                      <span className="pagination-info">
-                        Showing {(page - 1) * ITEMS_PER_PAGE + 1}–{Math.min(page * ITEMS_PER_PAGE, filteredDays.length)} of {filteredDays.length}
-                      </span>
-                      <div className="pagination-controls">
-                        <button className="page-btn" onClick={() => setPage(p => p - 1)} disabled={page === 1}>‹</button>
-                        {Array.from({ length: totalPages }, (_, i) => i + 1).map(p => (
-                          <button key={p} className={`page-btn ${p === page ? 'active' : ''}`} onClick={() => setPage(p)}>{p}</button>
-                        ))}
-                        <button className="page-btn" onClick={() => setPage(p => p + 1)} disabled={page === totalPages}>›</button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              ) : (
-                <TimesheetTable days={filteredDays} searchQuery={searchQ} />
-              )}
-
-              {/* Raw Viewer */}
-              <RawViewer data={result.rawMaster} />
+              <label>
+                Employee ID
+                <input
+                  type="text"
+                  value={manualEmployeeId}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setManualEmployeeId(value);
+                    localStorage.setItem('deltek_manual_employee_id', value);
+                  }}
+                  required
+                />
+              </label>
+              <label>
+                Company
+                <input
+                  type="text"
+                  value={manualCompany}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setManualCompany(value);
+                    localStorage.setItem('deltek_manual_company', value);
+                  }}
+                  required
+                />
+              </label>
             </>
           )}
+          <label>
+            Start Date
+            <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+          </label>
+          <label>
+            End Date
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
+          </label>
+          <button type="submit" disabled={loading}>{loading ? 'Loading...' : 'Get Timesheet'}</button>
+        </form>
 
-          {/* ── Empty State ── */}
-          {!loading && !result && !error && (
-            <div className="empty-state" style={{ paddingTop: 60 }}>
-              <div className="empty-icon">📊</div>
-              <p className="empty-title">Ready to fetch timesheets</p>
-              <p className="empty-desc">
-                {hasCredentials || hasToken
-                  ? 'Enter an Employee ID and date range, then click Fetch Timesheet to run the 4-step API flow.'
-                  : 'Click ⚙️ Settings to enter REST API credentials, or use "Load Demo Data" to explore.'}
-              </p>
+        {error && <p className="error">{error}</p>}
+
+        {/* ── Employee & Period summary ───────────────────────────── */}
+        {timesheet && (() => {
+          const data = Array.isArray(timesheet) ? timesheet[0] : timesheet;
+          const statusColor = data?.ApprovalStatus === 'A' ? '#34d399'
+            : data?.ApprovalStatus === 'R' ? '#f87171'
+            : '#94a3b8';
+          return (
+            <div style={{
+              background: 'rgba(255,255,255,0.04)',
+              border: '1px solid rgba(255,255,255,0.09)',
+              borderRadius: '12px',
+              padding: '16px 20px',
+              marginBottom: '20px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+              gap: '12px',
+            }}>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>EMPLOYEE</span><br/><strong style={{fontSize:14}}>{data?.EmployeeName || data?.Employee || '-'}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>COMPANY</span><br/><strong style={{fontSize:14}}>{data?.Company || '-'}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>PERIOD</span><br/><strong style={{fontSize:14}}>{(data?.StartDate||'').slice(0,10)} → {(data?.EndDate||'').slice(0,10)}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>STATUS</span><br/><strong style={{fontSize:14,color:statusColor}}>{data?.ApprovalStatus || data?.Submitted === 'Y' ? 'Submitted' : 'Not Submitted'}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>FIRM</span><br/><strong style={{fontSize:13}}>{data?.FirmName?.replace(/^\*+\s*/,'') || '-'}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>EDITABLE</span><br/><strong style={{fontSize:14}}>{data?.Editable === 'Y' ? '✅ Yes' : '🔒 No'}</strong></div>
             </div>
-          )}
+          );
+        })()}
 
+        {/* ── Timesheet Grid ─────────────────────────────────────── */}
+        {timesheet ? (() => {
+          const { rows: tsRows, days } = buildTimesheetRows(timesheet);
+          
+          // Calculate column totals
+          const colTotals = {};
+          days.forEach(d => { colTotals[d] = 0; });
+          tsRows.forEach(row => {
+            days.forEach(d => {
+              colTotals[d] = (colTotals[d] || 0) + (row.dailyHours[d]?.total || 0);
+            });
+          });
+          const grandTotal = tsRows.reduce((s, r) => s + r.rowTotal, 0);
+
+          return (
+            <div className="table-wrap">
+              {tsRows.length === 0 ? (
+                <p style={{textAlign:'center',color:'#94a3b8',padding:'32px'}}>No timesheet rows found for the selected period.</p>
+              ) : (
+                <table style={{minWidth: `${200 + days.length * 52}px`}}>
+                  <thead>
+                    <tr>
+                      <th style={{minWidth:160,textAlign:'left'}}>Project / Category</th>
+                      <th style={{minWidth:80,textAlign:'left'}}>Labor Code</th>
+                      {days.map(d => {
+                        const dt = new Date(d + 'T00:00:00');
+                        const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+                        return (
+                          <th key={d} style={{
+                            minWidth:48, textAlign:'center',
+                            background: isWeekend ? 'rgba(239,68,68,0.08)' : undefined,
+                            color: isWeekend ? '#f87171' : undefined,
+                            fontSize: 11,
+                          }}>
+                            <div>{dt.toLocaleDateString('en',{weekday:'short'})}</div>
+                            <div>{dt.getDate()}</div>
+                          </th>
+                        );
+                      })}
+                      <th style={{minWidth:60,textAlign:'center',background:'rgba(99,102,241,0.12)'}}>Total</th>
+                      <th style={{minWidth:60,textAlign:'center'}}>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tsRows.map(row => (
+                      <tr key={row.id}>
+                        <td>
+                          <div style={{fontWeight:600,fontSize:13}}>{row.projectName || row.projectCode}</div>
+                          {row.projectName && row.projectCode && (
+                            <div style={{fontSize:11,color:'#64748b'}}>{row.projectCode}</div>
+                          )}
+                          <div style={{fontSize:11,color:'#818cf8',marginTop:2}}>{row.category}</div>
+                        </td>
+                        <td style={{fontSize:12,color:'#94a3b8'}}>{row.laborCode || '-'}</td>
+                        {days.map(d => {
+                          const h = row.dailyHours[d];
+                          const dt = new Date(d + 'T00:00:00');
+                          const isWeekend = dt.getDay() === 0 || dt.getDay() === 6;
+                          return (
+                            <td key={d} style={{
+                              textAlign:'center',
+                              fontSize:13,
+                              fontWeight: h?.total > 0 ? 600 : 400,
+                              color: h?.total > 0 ? '#34d399' : '#334155',
+                              background: isWeekend ? 'rgba(239,68,68,0.04)' : undefined,
+                            }}>
+                              {h?.total > 0 ? h.total.toFixed(1) : '—'}
+                            </td>
+                          );
+                        })}
+                        <td style={{
+                          textAlign:'center',
+                          fontWeight:700,
+                          color: row.rowTotal > 0 ? '#a5b4fc' : '#475569',
+                          background:'rgba(99,102,241,0.08)',
+                        }}>
+                          {row.rowTotal > 0 ? row.rowTotal.toFixed(1) : '—'}
+                        </td>
+                        <td style={{textAlign:'center',fontSize:12}}>
+                          <span style={{
+                            padding:'2px 8px',
+                            borderRadius:12,
+                            background: row.lineStatus === 'A' ? 'rgba(52,211,153,0.15)'
+                              : row.lineStatus === 'R' ? 'rgba(248,113,113,0.15)'
+                              : 'rgba(148,163,184,0.1)',
+                            color: row.lineStatus === 'A' ? '#34d399'
+                              : row.lineStatus === 'R' ? '#f87171'
+                              : '#94a3b8',
+                          }}>
+                            {row.lineStatus || 'Open'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{borderTop:'2px solid rgba(255,255,255,0.12)'}}>
+                      <td colSpan={2} style={{fontWeight:700,fontSize:13,paddingTop:8}}>Daily Total</td>
+                      {days.map(d => (
+                        <td key={d} style={{
+                          textAlign:'center',
+                          fontWeight:700,
+                          fontSize:13,
+                          color: colTotals[d] > 0 ? '#e2e8f0' : '#334155',
+                          paddingTop:8,
+                        }}>
+                          {colTotals[d] > 0 ? colTotals[d].toFixed(1) : '—'}
+                        </td>
+                      ))}
+                      <td style={{
+                        textAlign:'center',
+                        fontWeight:800,
+                        fontSize:15,
+                        color:'#818cf8',
+                        background:'rgba(99,102,241,0.12)',
+                        paddingTop:8,
+                      }}>
+                        {grandTotal.toFixed(1)}
+                      </td>
+                      <td/>
+                    </tr>
+                  </tfoot>
+                </table>
+              )}
+            </div>
+          );
+        })() : (
+          <div className="table-wrap">
+            <p style={{textAlign:'center',color:'#475569',padding:'32px'}}>Connect and fetch timesheet data to view rows.</p>
+          </div>
+        )}
+      </div>
+
+      {settingsOpen && (
+        <div className="modal-backdrop" onClick={() => setSettingsOpen(false)}>
+          <div className="modal" onClick={(event) => event.stopPropagation()}>
+            <h2>Connection Settings</h2>
+            <p className="muted">Generate tokens with your Deltek username/password/database.</p>
+            <form className="form" onSubmit={handleTestConnection}>
+              <label className="toggle-row">
+                <input
+                  type="checkbox"
+                  checked={employeesEnabled}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setEmployeesEnabled(enabled);
+                    localStorage.setItem('deltek_employees_enabled', String(enabled));
+                    if (!enabled) {
+                      setEmployees([]);
+                      setSelectedEmployee('');
+                      setAccessToken('');
+                      sessionStorage.removeItem('deltek_access_token');
+                    }
+                  }}
+                />
+                <span>Enable employee list endpoint (`/api/employees`)</span>
+              </label>
+              <label>
+                Username
+                <input
+                  type="text"
+                  value={settings.username}
+                  onChange={(event) => setSettings((prev) => ({ ...prev, username: event.target.value }))}
+                  required
+                />
+              </label>
+              <label>
+                Password
+                <input
+                  type="password"
+                  value={settings.password}
+                  onChange={(event) => setSettings((prev) => ({ ...prev, password: event.target.value }))}
+                  required
+                />
+              </label>
+              <label>
+                Database
+                <input
+                  type="text"
+                  value={settings.database}
+                  onChange={(event) => setSettings((prev) => ({ ...prev, database: event.target.value }))}
+                  required
+                />
+              </label>
+              {!employeesEnabled && (
+                <p className="muted">Employee endpoint is disabled. Enter employee and company manually on the main form.</p>
+              )}
+
+              <div className="token-panel">
+                <div className="token-row">
+                  <strong>Login token:</strong>
+                  <code>{maskToken(loginToken, showLoginToken)}</code>
+                  <button type="button" className="tiny" onClick={() => setShowLoginToken((v) => !v)}>
+                    {showLoginToken ? 'Hide' : 'View'}
+                  </button>
+                </div>
+                <div className="token-row">
+                  <strong>Access token:</strong>
+                  <code>{maskToken(accessToken, showAccessToken)}</code>
+                  <button type="button" className="tiny" onClick={() => setShowAccessToken((v) => !v)}>
+                    {showAccessToken ? 'Hide' : 'View'}
+                  </button>
+                </div>
+              </div>
+
+              {settingsError && <p className="error">{settingsError}</p>}
+              <div className="actions">
+                <button type="button" className="secondary" onClick={() => setSettingsOpen(false)}>Close</button>
+                <button type="submit" disabled={loading}>{loading ? 'Testing...' : 'Test Connection'}</button>
+              </div>
+            </form>
+          </div>
         </div>
-      </div>
-
-      {/* ── Footer ── */}
-      <footer className="app-footer">
-        © 2024 Timesheet Pro · Deltek Vantagepoint REST API · POST /token → GET /tsLanding → GET /tsMaster → GET /tsDetail
-      </footer>
-
-      {/* ── Settings Modal ── */}
-      {showSettings && (
-        <SettingsModal
-          onClose={() => setShowSettings(false)}
-          onLoginSuccess={(_token, password) => {
-            setAuthPassword(password);
-            addToast('success', '✓ Connected! Access token obtained.');
-          }}
-        />
       )}
-
-      {/* ── Toasts ── */}
-      <div className="toast-container">
-        {toasts.map(t => <Toast key={t.id} type={t.type} msg={t.msg} onDone={() => removeToast(t.id)} />)}
-      </div>
     </div>
   );
 }
