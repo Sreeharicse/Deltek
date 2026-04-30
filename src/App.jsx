@@ -469,7 +469,7 @@ export default function App() {
               <div><span style={{color:'#94a3b8',fontSize:11}}>EMPLOYEE</span><br/><strong style={{fontSize:14}}>{data?.EmployeeName || data?.Employee || '-'}</strong></div>
               <div><span style={{color:'#94a3b8',fontSize:11}}>COMPANY</span><br/><strong style={{fontSize:14}}>{data?.Company || '-'}</strong></div>
               <div><span style={{color:'#94a3b8',fontSize:11}}>PERIOD</span><br/><strong style={{fontSize:14}}>{(data?.StartDate||'').slice(0,10)} → {(data?.EndDate||'').slice(0,10)}</strong></div>
-              <div><span style={{color:'#94a3b8',fontSize:11}}>STATUS</span><br/><strong style={{fontSize:14,color:statusColor}}>{data?.ApprovalStatus || data?.Submitted === 'Y' ? 'Submitted' : 'Not Submitted'}</strong></div>
+              <div><span style={{color:'#94a3b8',fontSize:11}}>STATUS</span><br/><strong style={{fontSize:14,color:statusColor}}>{(data?.ApprovalStatus || (data?.Submitted === 'Y' ? 'Submitted' : 'Not Submitted'))}</strong></div>
               <div><span style={{color:'#94a3b8',fontSize:11}}>FIRM</span><br/><strong style={{fontSize:13}}>{data?.FirmName?.replace(/^\*+\s*/,'') || '-'}</strong></div>
               <div><span style={{color:'#94a3b8',fontSize:11}}>EDITABLE</span><br/><strong style={{fontSize:14}}>{data?.Editable === 'Y' ? '✅ Yes' : '🔒 No'}</strong></div>
             </div>
