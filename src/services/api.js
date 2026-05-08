@@ -407,7 +407,7 @@ export function generateMockData(employeeId, fromDate, toDate) {
       entries.push({
         _raw:       {},
         Batch:      batchIds[bIdx % 2],
-        Employee:   employeeId || '000000002',
+        Employee:   employeeId || '',
         TransDate:  cur.toISOString().slice(0, 10),
         WBS1:       proj.wbs,
         WBS1Name:   proj.name,
@@ -426,10 +426,10 @@ export function generateMockData(employeeId, fromDate, toDate) {
   }
 
   return {
-    employee: { Employee: employeeId || '000000002', Status: 'A' },
+    employee: { Employee: employeeId || '', Status: 'A' },
     batches:  batchIds.map(b => ({ Batch: b })),
     rawMaster: {
-      Employee:  employeeId || '000000002',
+      Employee:  employeeId || '',
       Status:    'N',
       Posted:    'N',
       PeriodEnd: toDate || new Date().toISOString().slice(0, 10),

@@ -6,9 +6,7 @@
 const STORAGE_KEY = 'deltek_employees_db';
 
 // Default seed data
-const DEFAULT_EMPLOYEES = [
-  { id: '000000002', name: 'Sreehari', company: 'Axle Info' }
-];
+const DEFAULT_EMPLOYEES = [];
 
 export function getEmployees() {
   try {
